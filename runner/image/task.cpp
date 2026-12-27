@@ -212,7 +212,7 @@ int main() {
         total += data.size();
         bool metadata = observing && (path == "cb-input.dat" || path == "cb-break.dat");
         bool executable = !py && !compile && !metadata;
-        if (total > (observing ? 15 : 12) * MiB ||
+        if (total > (observing ? 19 : 12) * MiB ||
             (executable && (path != "program.bin" || count != (observing ? 3u : 1u))))
             refuse("payload");
         save(path, std::move(data), executable);

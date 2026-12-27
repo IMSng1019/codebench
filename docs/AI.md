@@ -57,6 +57,8 @@ CB_AI_TUTOR_KEY=<由部署平台安全注入>
 
 ## 源码与排查
 
+“材料”中可以临时关闭本轮记忆，或只勾选少量相关偏好。目标、可用时间和个人技能证据另行授权。重复卡点会记录本人选定的练习、当时的错因和开始时间。如果后来修正了原练习的技能或错因，旧记忆会标为“待核对”，不再自动列入备选材料。两页同时编辑同一提问时，可以读取站内新版，或把自己的想法另存为新会话。
+
 - 借鉴 [ICPC Workbench 的协议适配](https://github.com/ZF3373/icpc-workbench/blob/7b3e20555c3d0671409eab75e046d7a9f9bd91df/server/src/ai/provider.ts) 和 [历史裁切](https://github.com/ZF3373/icpc-workbench/blob/7b3e20555c3d0671409eab75e046d7a9f9bd91df/server/src/ai/context.ts)，核对 [配置测试](https://github.com/ZF3373/icpc-workbench/blob/7b3e20555c3d0671409eab75e046d7a9f9bd91df/server/test/settings-ai.test.ts) 和 [流式测试](https://github.com/ZF3373/icpc-workbench/blob/7b3e20555c3d0671409eab75e046d7a9f9bd91df/server/test/chatgpt-provider.test.ts)。本站独立实现，去掉工具、外站材料获取、自动重试、密钥回显和第三方登录，按用户与授权清单隔离历史。
 - 界面提示“未绑定”时核对引用名与环境变量、路径及 Web 服务是否已重启。服务拒绝可选参数时，请按其协议手工关闭不支持的选项，避免在日志记录请求体。
 - 如果只收到半段回答，请检查反向代理缓冲、超时和输出长度。已收到的内容可以继续讲。定向提示和术语模式在通过内容检查前暂不显示片段。

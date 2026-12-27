@@ -130,29 +130,39 @@ def goal_ids(goal):
     return [s for s in LESSONS if not s.startswith("icpc-")]
 
 
-def due_dates(records, intervals, today, postponed=None):
-    """Replay graded recalls per problem. A single miss steps back, never wipes the topic."""
+def replay_schedule(records, intervals, postponed=None):
+    """One state machine for due dates and entitlement to timed recall credit.
+
+    A regular retry is useful practice. It cannot advance the independent review
+    ladder. Preserve the due date which actually applied when the student worked.
+    """
     schedule = {}
+    recalls = {}
     for row in records:
+        if row["status"] in ("paused", "interrupted", "skipped", "converted"):
+            continue
         key = row["ref"]
         previous = schedule.get(key)
         if row["status"] not in PASS and row["rating"] != "forgot":
             continue
-        stage = previous["stage"] if previous else 0
-        if row["rating"] == "forgot":
+        ladder = row.get("intervals") or intervals
+        stage = min(previous["stage"], len(ladder) - 1) if previous else 0
+        was_due = previous["due"] if previous else None
+        if was_due and row.get("not_before"):
+            was_due = max(was_due, row["not_before"])
+            previous["due"] = was_due
+        if row["rating"] == "forgot" or row["status"] == "assisted":
             stage = max(0, stage - 1)
-        elif row["status"] == "assisted":
-            stage = max(0, stage - 1)
-        elif previous and row["date"] >= previous["due"]:
-            stage = min(len(intervals) - 1, stage + 1)
-        elif previous and row["date"] == previous["date"]:
-            continue
-        due = row["date"] + timedelta(days=intervals[stage])
+        elif previous:
+            if row["mode"] != "independent" or not row["verified"] or row["date"] < was_due:
+                continue
+            recalls[row["id"]] = was_due
+            stage = min(len(ladder) - 1, stage + 1)
         schedule[key] = {
             "ref": key,
             "attempt": row["id"],
             "date": row["date"],
-            "due": due,
+            "due": row["date"] + timedelta(days=ladder[stage]),
             "stage": stage,
             "assisted": row["status"] != "independent",
             "skill": next(iter(row["skills"]), ""),
@@ -160,8 +170,23 @@ def due_dates(records, intervals, today, postponed=None):
     for key, item in schedule.items():
         if (postponed or {}).get(key):
             item["due"] = max(item["due"], postponed[key])
+    return schedule, recalls
+
+
+def due_dates(records, intervals, today, postponed=None):
+    schedule, _ = replay_schedule(records, intervals, postponed)
+    for item in schedule.values():
         item["ready"] = item["due"] <= today
     return dict(sorted(schedule.items(), key=lambda i: (i[1]["due"], i[0])))
+
+
+def novel_transfer(record):
+    return bool(
+        record["verified"]
+        and record["status"] == "independent"
+        and record.get("novel", False)
+        and PROBLEMS.get(record["ref"], {}).get("independent")
+    )
 
 
 def project(records, checks, manual, visits, today, intervals=DEFAULT_INTERVALS, postponed=None):
@@ -184,7 +209,7 @@ def project(records, checks, manual, visits, today, intervals=DEFAULT_INTERVALS,
             if earlier["status"] in PASS
             for later in independent
         )
-        transferred = any(PROBLEMS.get(r["ref"], {}).get("independent") for r in independent)
+        transferred = any(novel_transfer(r) for r in independent)
         status = "未学"
         if key in visits or key in checks:
             status = "学习中"
@@ -230,11 +255,7 @@ def gaps(records):
         if r["status"] in ("interrupted", "skipped", "paused", "converted"):
             continue
         keys = set(r["skills"])
-        if (
-            r["status"] == "independent"
-            and r["verified"]
-            and PROBLEMS.get(r["ref"], {}).get("independent")
-        ):
+        if novel_transfer(r):
             for (original, cause), bucket in list(seen.items()):
                 remedy = RESCUE[cause][0]
                 dimension = {
@@ -249,7 +270,7 @@ def gaps(records):
                     not dimension or dimension in r["dimensions"]
                 ):
                     bucket.clear()
-        if r["cause"] in RESCUE and r["status"] not in ("independent",):
+        if r["cause"] in RESCUE and (r["status"] != "independent" or r["cause"] == "overflow"):
             for skill in r["skills"][:1]:
                 seen[(skill, r["cause"])].append(r)
     return sorted(
@@ -279,7 +300,8 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
         change="",
         focus="",
     ):
-        if ref in selected or (kind, ref) in later:
+        identity = "lesson" if kind == "lesson" else "problem"
+        if ref in selected or (identity, ref) in later:
             return
         if kind == "problem" and ref in completed and priority > 10:
             return
@@ -311,11 +333,16 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
             continue
         obj = LESSONS.get(p.ref) if p.kind == "lesson" else PROBLEMS.get(p.ref)
         obj = obj or {}
+        planned = p.intent or p.kind
+        if p.kind == "problem" and p.ref in dates and dates[p.ref]["ready"] and p.ref in PROBLEMS:
+            planned = "review"
         add(
             0 if p.pinned else 10,
-            p.kind,
+            planned,
             p.ref,
-            obj.get("title", p.ref),
+            "独立检测"
+            if planned == "check"
+            else ("无提示重做 · " if planned == "review" else "") + obj.get("title", p.ref),
             p.reason or "这是你选定的任务。",
             obj.get("minutes", 25),
             obj.get("lesson", p.ref if p.kind == "lesson" else ""),
@@ -345,6 +372,37 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
             remedy = skill
         row = rows[-1]
         repeated = len(rows) > 1
+        if row.get("diagnosed"):
+            options = [target, *LESSONS.get(remedy, {}).get("variants", [])]
+            follow = next(
+                (k for k in options if k in PROBLEMS and k not in seen and ("problem", k) not in later),
+                None,
+            )
+            if follow:
+                add(
+                    6,
+                    "check",
+                    follow,
+                    "独立验证刚才的判断",
+                    "小例子已经答对。换个陌生情境，看能否自己选方法。",
+                    PROBLEMS[follow]["minutes"],
+                    remedy,
+                    row["id"],
+                    "在新题中无提示完成，并解释关键条件。",
+                    "移除已通过的短诊断，保留一次迁移验证。",
+                )
+            elif row["ref"] not in completed and row["ref"] in PROBLEMS:
+                add(
+                    8,
+                    "resume",
+                    row["ref"],
+                    "回原题检验",
+                    "短诊断已通过。带着刚才的思路修改原稿。",
+                    10,
+                    remedy,
+                    row["id"],
+                )
+            continue
         why = (
             f"最近 {len(rows)} 次练习涉及「{CAUSES[cause]}」。"
             if repeated
@@ -422,7 +480,7 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
             continue
         unseen = [k for k in lesson["variants"] if k not in seen]
         if state["independent"] or state["assisted"]:
-            if unseen:
+            if unseen and not (state["transfer"] and state["explain"] and state["independent"] >= 2):
                 ref = unseen[0]
                 add(
                     12 if not state["transfer"] else 22,

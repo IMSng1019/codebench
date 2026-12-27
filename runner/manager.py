@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tarfile
 import threading
 import time
@@ -31,6 +32,7 @@ CATALOG = {
 }
 ACTIONS = ("install", "disable", "enable", "rollback", "uninstall")
 IMAGE_LABEL = "app.codebench.runtime"
+OWNER_LABEL = "app.codebench.registry"
 SMOKE = {
     "cpp17": "#include <iostream>\nstatic_assert(__cplusplus == 201703L);\nint main(){std::cout<<17;}",
     "cpp20": "#include <iostream>\nstatic_assert(__cplusplus >= 202002L);\nint main(){std::cout<<20;}",
@@ -40,6 +42,18 @@ SMOKE = {
 
 def registry_path():
     return node_path() / "registry.json"
+
+
+def registry_identity():
+    """Only this registry can retire the derived images that it created."""
+    canonical = os.path.normcase(str(registry_path().resolve()))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
+
+
+def _owned_tag(owner, fingerprint):
+    if not (re.fullmatch("[a-f0-9]{24}", owner) and re.fullmatch("[a-f0-9]{64}", fingerprint)):
+        raise Unavailable("镜像归属或指纹格式不正确")
+    return f"codebench-runtime:{owner}-{fingerprint}"
 
 
 def read_registry():
@@ -90,7 +104,27 @@ def _inspect(ref):
     return result
 
 
+def _local_tag(ref):
+    if ref not in (GCC, PYTHON):
+        raise Invalid("不支持的基础镜像")
+    return "localhost/codebench-pinned:" + ref.split("@sha256:", 1)[1]
+
+
+def _pin_local(ref, item):
+    # BuildKit resolves digest-based FROM names against the remote registry
+    # even with every layer cached. Bind a local tag only *after* the official
+    # source and digest match. Never overwrite a mismatching existing tag.
+    name = _local_tag(ref)
+    existing = _inspect(name)
+    if not existing:
+        docker(["image", "tag", item["Id"], name])
+        existing = _inspect(name)
+    if not existing or existing["Id"] != item["Id"]:
+        raise Unavailable("固定来源与本地镜像标识不一致，请管理员核对缓存")
+
+
 def _base(ref):
+    _local_tag(ref)
     item = _inspect(ref)
     if not item:
         try:
@@ -103,11 +137,12 @@ def _base(ref):
         for name in item.get("RepoDigests", [])
     ):
         raise Unavailable("固定来源或镜像摘要不匹配，已拒绝安装")
+    _pin_local(ref, item)
     return item
 
 
 def _archive(ref):
-    recipe = f"""FROM {GCC} AS helper
+    recipe = f"""FROM {_local_tag(GCC)} AS helper
 WORKDIR /tmp
 COPY task.cpp trace.cpp observe.cpp flush.cpp ./
 USER 65534:65534
@@ -115,7 +150,7 @@ RUN ["/usr/local/bin/g++","-std=c++17","-O2","-Wall","-static","task.cpp","-o","
 RUN ["/usr/local/bin/g++","-std=c++17","-O2","-c","trace.cpp","-o","/tmp/cbtrace.o"]
 RUN ["/usr/local/bin/g++","-std=c++17","-O2","-c","flush.cpp","-o","/tmp/cbflush.o"]
 RUN ["/usr/local/bin/g++","-std=c++17","-O2","-idirafter","/usr/lib/gcc/x86_64-linux-gnu/14/include","-c","observe.cpp","-o","/tmp/cbobserve.o"]
-FROM {ref}
+FROM {_local_tag(ref)}
 COPY --from=helper /tmp/cbtask /usr/local/bin/cbtask
 COPY --from=helper /tmp/cbtrace.o /usr/local/lib/cbtrace.o
 COPY --from=helper /tmp/cbflush.o /usr/local/lib/cbflush.o
@@ -155,18 +190,22 @@ def _build(language, base):
     ref = CATALOG[language]["source"]
     archive = _archive(ref)
     fingerprint = hashlib.sha256(archive).hexdigest()
-    tag = "codebench-runtime:" + fingerprint
+    owner = registry_identity()
+    tag = _owned_tag(owner, fingerprint)
     info = _inspect(tag)
     if not info:
         docker(
             [
                 "build",
+                "--builder=default",
                 "--network=none",
                 "--pull=false",
                 "--tag",
                 tag,
                 "--label",
                 f"{IMAGE_LABEL}={fingerprint}",
+                "--label",
+                f"{OWNER_LABEL}={owner}",
                 "-",
             ],
             timeout=300,
@@ -176,6 +215,7 @@ def _build(language, base):
     if (
         not info
         or (info["Config"].get("Labels") or {}).get(IMAGE_LABEL) != fingerprint
+        or (info["Config"].get("Labels") or {}).get(OWNER_LABEL) != owner
         or info["RootFS"]["Layers"][: len(base["RootFS"]["Layers"])] != base["RootFS"]["Layers"]
     ):
         raise Unavailable("隔离入口镜像核验失败")
@@ -189,6 +229,7 @@ def _build(language, base):
         "version": version,
         "enabled": True,
         "fingerprint": fingerprint,
+        "owner": owner,
         "size": info["Size"],
         "installedAt": int(time.time()),
     }
@@ -247,6 +288,7 @@ def verify_image(env):
         or info["Id"] != env["image"]
         or not env.get("fingerprint")
         or (info["Config"].get("Labels") or {}).get(IMAGE_LABEL) != env["fingerprint"]
+        or (env.get("owner") and (info["Config"].get("Labels") or {}).get(OWNER_LABEL) != env["owner"])
         or info["Config"].get("Entrypoint") != ["/usr/local/bin/cbtask"]
         or info["Config"].get("User") != "65534:65534"
     ):
@@ -254,8 +296,17 @@ def verify_image(env):
 
 
 def _retire(registry, env):
-    if env:
-        registry["pending"].append({"image": env["image"], "after": int(time.time()) + MAX_BUDGET + 90})
+    # A pre-ownership or copied manifest might refer to another installation's
+    # image. Forget the activation but never garbage-collect such an image.
+    if env and env.get("owner") == registry_identity():
+        registry["pending"].append(
+            {
+                "image": env["image"],
+                "after": int(time.time()) + MAX_BUDGET + 90,
+                "fingerprint": env["fingerprint"],
+                "owner": env["owner"],
+            }
+        )
 
 
 def _collect(registry):
@@ -264,16 +315,20 @@ def _collect(registry):
     pending = []
     for item in registry["pending"]:
         image = item["image"]
-        if image in retained:
+        if image in retained or item.get("owner") != registry_identity():
             continue
         if item["after"] > time.time():
             pending.append(item)
             continue
         if not IMAGE_ID.fullmatch(image):
             continue
-        entry = _inspect(image)
-        if entry and (entry["Config"].get("Labels") or {}).get(IMAGE_LABEL):
-            if docker(["image", "rm", image], allow_failure=True) is None:
+        tag = _owned_tag(item["owner"], item["fingerprint"])
+        entry = _inspect(tag)
+        if not entry or entry["Id"] != image:
+            continue
+        labels = entry["Config"].get("Labels") or {}
+        if labels.get(OWNER_LABEL) == item["owner"] and labels.get(IMAGE_LABEL) == item["fingerprint"]:
+            if docker(["image", "rm", "--no-prune", tag], allow_failure=True) is None:
                 pending.append(item)
     registry["pending"] = pending
 

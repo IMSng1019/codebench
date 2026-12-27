@@ -8,7 +8,7 @@ export default defineConfig({
   reporter: 'list',
   use: {
     baseURL: process.env.CB_BROWSER_URL || 'http://127.0.0.1:8173',
-    channel: process.env.CB_BROWSER_CHANNEL || (process.platform==='win32'?'msedge':'chromium'),
+    channel: process.env.CB_BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chromium'),
     viewport: { width: 1366, height: 768 },
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',

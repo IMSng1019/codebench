@@ -7,7 +7,15 @@ import time
 from .comparison import difference, frame, groups
 from .interactive import adapter, converse
 from .observation import observe
-from .protocol import BudgetExceeded, require, validate_job
+from .protocol import (
+    MAX_INPUT,
+    MAX_OUTPUT,
+    NORMAL_OUTPUT,
+    BudgetExceeded,
+    build_for_slot,
+    require,
+    validate_job,
+)
 from .reduction import Ranges, candidates, integer_list, parse_ranges
 
 
@@ -82,6 +90,7 @@ class Execution:
         self.sandbox.lifetime.check()
 
     def tick(self):
+        self.check()
         self.done += 1
         self.publish("running", self.done, self.total)
 
@@ -92,9 +101,7 @@ class Execution:
                 self.check()
                 if self.job.get("protocol") == "function" and role == "main":
                     source = adapter(source)
-                build = self.job["build"] if role == "main" else "release"
-                if self.mode == "debugger":
-                    build = "observe"
+                build = build_for_slot(self.job, role)
                 report, binary = self.sandbox.compile(source, build, clean=self.mode == "prepare")
                 self.reports.append({"role": role, **report})
                 if binary is None:
@@ -151,9 +158,20 @@ class Execution:
                 message="原程序阻塞，单独关闭输出缓冲后可完整通信。请检查 flush 或 endl；原运行仍未通过。",
             )
 
-    def run(self, role, data):
+    def run(self, role, data, expected=None):
         self.check()
-        return self.sandbox.run(self.programs[role], data, self.job["timeMs"])
+        # A normal sample remains cheap to stop. Only batch generators,
+        # large test inputs/answers or explicit performance tests get more room.
+        output_limit = NORMAL_OUTPUT
+        if self.programs[role].program["role"] == "generator":
+            output_limit = MAX_INPUT
+        elif role in ("main", "other", "brute") and (
+            self.mode == "performance"
+            or len(data.encode()) > NORMAL_OUTPUT
+            or (expected is not None and len(expected.encode()) > NORMAL_OUTPUT)
+        ):
+            output_limit = MAX_OUTPUT
+        return self.sandbox.run(self.programs[role], data, self.job["timeMs"], output_limit)
 
     def tool(self, role, data, label):
         captured = self.run(role, data)
@@ -176,24 +194,27 @@ class Execution:
             data, expected = case["input"], case["expected"]
             other = None
             if self.mode in ("compare", "replay"):
-                other = self.run("other", data)
+                other = self.run("other", data, expected)
                 if replay:
-                    other = case_result(other, expected, self.rule)
+                    other = self.compare(data, other, expected)
                 elif other["verdict"] != "OK":
                     raise ToolFailure("other", "对照程序异常，本组不能据此判错", other)
                 else:
                     expected = other["stdout"]
-            actual = self.run("main", data)
+            actual = self.run("main", data, expected)
             result = self.compare(data, actual, expected)
             if other:
-                result["other"] = _limited(other)
+                result["other"] = _limited(other, MAX_OUTPUT if len(self.cases) == 1 else 8192)
             if self.mode == "compare":
                 if result["verdict"] == "PASS":
                     result["verdict"] = "MATCH"
                 elif result["verdict"] == "WA":
                     result["verdict"] = "DIFFERENT"
             result["name"] = case["name"]
-            self.results.append(_limited(result, 8192 if len(self.cases) > 8 else 65536))
+            limit = MAX_OUTPUT if len(self.cases) <= 2 else 8192 if len(self.cases) > 8 else 65536
+            if self.programs["main"].program["role"] == "generator" and len(self.cases) == 1:
+                limit = MAX_INPUT
+            self.results.append(_limited(result, limit))
             self.tick()
         failures = [
             row for row in self.results if row["verdict"] not in ("PASS", "NO_EXPECTED", "MATCH")
@@ -217,7 +238,7 @@ class Execution:
                 "validator", "校验器拒绝输入或自身异常，未用于判断快解", {**validated, "input": data}
             )
         slow = self.tool("brute", data, "慢解")
-        actual = self.run("main", data)
+        actual = self.run("main", data, slow["stdout"])
         fast = self.compare(data, actual, slow["stdout"])
         return {
             "verdict": fast["verdict"],

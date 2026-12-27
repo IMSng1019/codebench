@@ -234,6 +234,7 @@ class Reward(Owned):
 class Plan(Owned):
     ref = models.CharField(max_length=240)
     kind = models.CharField(max_length=16, default="problem")
+    intent = models.CharField(max_length=16, blank=True)
     pinned = models.BooleanField(default=False)
     postponed_until = models.DateField(null=True)
     done = models.BooleanField(default=False)

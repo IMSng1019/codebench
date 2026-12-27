@@ -11,6 +11,7 @@ from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from PIL import Image
 
+from core.archive import _make_download, _portable
 from core.contests import clean_rules
 from core.models import (
     Attempt,
@@ -365,6 +366,169 @@ class PersonalArchiveTests(TestCase):
         Reward.objects.filter(user=self.user).update(valid=False)
         self.restore(payload)
         self.assertFalse(Reward.objects.get(user=self.user).valid)
+
+    def test_archived_ac_cannot_revive_a_withdrawn_verdict(self):
+        event = ContestEvent.objects.get(user=self.user, kind="verdict")
+        # Queue actions can share a timestamp. They are not additional verdicts.
+        ContestEvent.objects.create(
+            user=self.user,
+            contest=event.contest,
+            problem_id=event.problem_id,
+            kind="read",
+            detail="再次读题",
+            minute=event.minute,
+            created_at=event.created_at,
+        )
+        raw = self.download()
+        path = f"contests/{event.contest_id}"
+        current = send(self.client, path, action="voidVerdict", event=event.pk).json()
+        self.assertEqual(current["score"]["solved"], 0)
+        preview = self.upload(raw).json()
+        self.assertEqual(preview["sections"]["events"]["inserted"], 0)
+        self.assertEqual(preview["sections"]["events"]["conflicts"], 1)
+        self.restore(raw)
+        self.restore(raw)
+        after = self.client.get("/api/" + path).json()
+        self.assertEqual(after["score"]["solved"], 0)
+        self.assertCountEqual([e["kind"] for e in after["events"]], ["voided", "read", "correction"])
+
+    def test_current_verdict_wins_over_archived_withdrawal_after_id_remap(self):
+        event = ContestEvent.objects.get(user=self.user, kind="verdict")
+        send(self.client, f"contests/{event.contest_id}", action="voidVerdict", event=event.pk)
+        raw = self.download()
+        Contest.objects.filter(user=self.user).delete()
+        self.restore(raw)
+        restored = ContestEvent.objects.get(user=self.user, kind="voided")
+        self.assertNotEqual(restored.pk, event.pk)
+        self.assertNotEqual(restored.contest_id, event.contest_id)
+        path = f"contests/{restored.contest_id}"
+        send(self.client, path, action="restoreVerdict", event=restored.pk)
+        self.restore(raw)
+        active = self.client.get("/api/" + path).json()
+        self.assertEqual(active["score"]["solved"], 1)
+        self.assertEqual(sum(e["kind"] in ("verdict", "voided") for e in active["events"]), 1)
+
+    def test_same_time_distinct_verdicts_are_never_collapsed_or_counted_twice(self):
+        first = ContestEvent.objects.get(user=self.user, kind="verdict")
+        ContestEvent.objects.create(
+            user=self.user,
+            contest=first.contest,
+            problem_id=first.problem_id,
+            kind="verdict",
+            detail="WA",
+            minute=first.minute - 1,
+            created_at=first.created_at,
+        )
+        raw = self.download()
+        Contest.objects.filter(user=self.user).delete()
+        self.restore(raw)
+        self.restore(raw)
+        contest = Contest.objects.get(user=self.user)
+        state = self.client.get(f"/api/contests/{contest.pk}").json()
+        self.assertEqual(state["score"]["penalty"], 43)
+        self.assertEqual(len(state["events"]), 2)
+
+    def test_type_change_keeps_current_note_and_distinct_same_time_sibling(self):
+        another = Notebook.objects.create(
+            user=self.user,
+            category="note",
+            title="同一时刻另一条",
+            body="另一段原文",
+            created_at=self.note.created_at,
+        )
+        raw = self.download()
+        saved = send(
+            self.client,
+            "notebook",
+            id=self.note.id,
+            version=self.note.version,
+            category="scratch",
+            title="本人的新类型",
+            body="更正的内容",
+        )
+        self.assertEqual(saved.status_code, 200, saved.content)
+        after = self.restore(raw)
+        self.assertEqual(after["sections"]["notebook"]["conflicts"], 1)
+        self.assertEqual(after["sections"]["notebook"]["inserted"], 0)
+        self.assertEqual(Notebook.objects.filter(user=self.user).count(), 3)
+        self.note.refresh_from_db()
+        another.refresh_from_db()
+        self.assertEqual((self.note.category, self.note.body), ("scratch", "更正的内容"))
+        self.assertEqual(another.body, "另一段原文")
+
+    def test_changing_a_note_category_does_not_resurrect_the_old_text(self):
+        raw = self.download()
+        changed = send(
+            self.client,
+            "notebook",
+            id=self.note.pk,
+            version=self.note.version,
+            category="review",
+            title="已更正",
+            body="不要再用旧边界。",
+        )
+        self.assertEqual(changed.status_code, 200)
+        self.restore(raw)
+        self.restore(raw)
+        notes = Notebook.objects.filter(user=self.user)
+        self.assertEqual(notes.count(), 2)
+        self.assertEqual(notes.get(pk=self.note.pk).category, "review")
+        self.assertFalse(notes.filter(body="首个端点").exists())
+
+    def test_note_identity_changes_between_preview_and_merge_are_not_lost(self):
+        raw = self.download()
+        ticket = self.upload(raw).json()["ticket"]
+        send(
+            self.client,
+            "notebook",
+            id=self.note.pk,
+            version=self.note.version,
+            category="scratch",
+            title="调整分类",
+            body="保留我的新稿",
+        )
+        result = self.upload(raw, ticket)
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(Notebook.objects.get(user=self.user, pk=self.note.pk).body, "保留我的新稿")
+
+    def test_reclassified_template_does_not_revive_old_content_or_drop_dependent_note(self):
+        raw = self.download()
+        template = self.note.template
+        self.note.delete()
+        send(
+            self.client,
+            "notebook",
+            id=template.pk,
+            version=template.version,
+            category="review",
+            title="复盘",
+            body="后来改成的复盘",
+        )
+        after = self.restore(raw)
+        self.assertFalse(Notebook.objects.filter(user=self.user, category="template").exists())
+        note = Notebook.objects.get(user=self.user, category="note")
+        self.assertIsNone(note.template_id)
+        self.assertEqual(note.body, "首个端点")
+        self.assertTrue(any("模板" in item for item in after["messages"]))
+        self.assertEqual(self.restore(raw)["inserted"], 0)
+
+    def test_plan_intent_is_preserved_and_archives_before_it_remain_readable(self):
+        Plan.objects.filter(user=self.user).update(intent="review")
+        current = self.download()
+        legacy = _portable(self.user, False, False)
+        legacy["plans"][0].pop("intent")
+        response = _make_download(self.user, legacy)
+        # Only close the generated file. No HTTP request lifecycle was started here.
+        with response.file_to_stream:
+            old = b"".join(response.streaming_content)
+        Plan.objects.filter(user=self.user).delete()
+        self.restore(current)
+        self.assertEqual(Plan.objects.get(user=self.user).intent, "review")
+        self.restore(old)
+        self.assertEqual(Plan.objects.get(user=self.user).intent, "review")
+        Plan.objects.filter(user=self.user).delete()
+        self.restore(old)
+        self.assertEqual(Plan.objects.get(user=self.user).intent, "")
 
     def test_reexport_with_new_numeric_ids_does_not_duplicate_a_fork(self):
         original = self.download()

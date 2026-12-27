@@ -6,11 +6,11 @@
 
 | 层次 | 本次结果 | 验证路径 |
 |---|---|---|
-| 数据协议与权限 | 31 项通过 | `python manage.py test runs.tests.test_api.RunAPI runner.tests.test_units --noinput`，包括账号隔离、角色、课程证据、关闭执行、限额、导入、比较和缓存 |
-| 隔离容器 | 19 项通过，90.743 秒 | [test_node.py](../runner/tests/test_node.py)。Windows 控制端连接本机 Linux Docker 虚拟机，Engine 29.7.2、cgroup v2、内置 seccomp。实际使用 GCC 15.3.0 和 Python 3.13.18 |
-| Django 到容器 | 5 项通过，另 1 项语言安装测试在独立轮次通过 | [test_api.py](../runs/tests/test_api.py) 的 LivePrivateTransport。真实 mTLS、独立临时库、固定 Docker 目标，不包含模型或 OJ 请求 |
-| 前端 | 面板逻辑 6 项通过，TypeScript 检查通过 | [logic.test.ts](../web/src/runs/logic.test.ts) 与 [generation.test.ts](../web/src/runs/generation.test.ts) |
-| 浏览器 | 专属 2 项通过，25.0 秒 | [runner.spec.ts](../web/tests/runner.spec.ts)。无头 Edge、临时 Django 实例和真实节点，断点暂停、单步、继续、文件批量配对、模板自测、干净重编、过期状态和 390×844 窄屏 |
+| 数据协议与权限 | 36 项通过 | `python manage.py test runs.tests.test_api.RunAPI runs.tests.test_api.ConcurrentRunAPI runner.tests.test_units --noinput`，包括账号隔离、角色、课程证据、关闭执行、限额、导入、比较和缓存 |
+| 隔离容器 | 23 项通过，114.896 秒 | [test_node.py](../runner/tests/test_node.py)。Windows 控制端连接本机 Linux Docker 虚拟机，Engine 29.7.2、cgroup v2、内置 seccomp。实际使用 GCC 15.3.0 和 Python 3.13.18 |
+| Django 到容器 | 7 项通过，69.898 秒 | [test_api.py](../runs/tests/test_api.py) 的 LivePrivateTransport。真实 mTLS、独立临时库、固定 Docker 目标，不包含模型或 OJ 请求 |
+| 前端 | 面板逻辑 7 项通过，TypeScript 检查通过 | [logic.test.ts](../web/src/runs/logic.test.ts) 与 [generation.test.ts](../web/src/runs/generation.test.ts) |
+| 浏览器 | 专属 4 项通过，49.2 秒 | [runner.spec.ts](../web/tests/runner.spec.ts)。无头 Edge、临时 Django 实例和真实节点，断点暂停、单步、继续、文件批量配对、模板自测、干净重编、过期状态、打印布局、390×844 窄屏、20 万规模和函数交互、多解检查 |
 | 部署前检查 | 暂存节点通过 | `python -m runner.preflight` 编译并执行两组检查。程序验证非特权身份、只读根、禁止创建套接字、看不到控制套接字、编译源与另一个运行留下的文件 |
 
 ### 可复现命令
@@ -20,7 +20,7 @@
 在业务端项目根目录运行普通测试与前端检查。
 
 ```sh
-python3.13 manage.py test runs.tests.test_api.RunAPI runner.tests.test_units --noinput
+python3.13 manage.py test runs.tests.test_api.RunAPI runs.tests.test_api.ConcurrentRunAPI runner.tests.test_units --noinput
 ruff check runner runs
 ruff format --check runner runs
 cd web
@@ -37,7 +37,7 @@ python3.13 -m runner.manager install python3
 CB_SANDBOX_TESTS=1 python3.13 -m unittest runner.tests.test_node -v
 ```
 
-常规全新环境没有旧版可回滚，单独的第 14 项会跳过。若要复验回滚，在名为 `runner-stage` 的专用暂存目录中先部署上一可信版本的节点入口，再安装当前版本的 GNU++17，保留两份经自检的不同镜像。将上面的最后一行增加 `CB_STAGING_ROLLBACK=1`。测试会创建**一次性临时注册表副本**，只在副本中切到旧镜像，重新做真实自检，最后断言原暂存注册表未发生变化。没有在业务主注册表上做回滚破坏测试。
+常规全新环境不运行第 14 项回滚和第 23 项跨注册表回收实验。若要复验回滚，在名为 `runner-stage` 的专用暂存目录中先部署上一可信版本的节点入口，再安装当前版本的 GNU++17，保留两份经自检的不同镜像。将上面的最后一行增加 `CB_STAGING_ROLLBACK=1`。测试会创建**一次性临时注册表副本**，只在副本中切到旧镜像，重新做真实自检，最后断言原暂存注册表未发生变化。第 23 项同时创建两份一次性目录，为 Linux 容器镜像添加彼此独立的归属标记。验证只回收第一份测试目录刚创建的专属标签后，第二份仍可执行 Python 再回收。没有在业务主注册表上做回滚破坏测试。
 
 在配置了私有 mTLS 地址和客户端证书的测试业务环境中执行以下命令。该 Django 验证使用测试数据库，不导入个人帐号。不要与生产服务共用安装操作。
 
@@ -71,6 +71,12 @@ CB_E2E_RUNNER=1 npm run e2e -- tests/runner.spec.ts --output test-results-runner
 | [实践构建诊断](https://github.com/lihaoze123/xcpc-workstation/blob/1a8ab0bed3a28ca4e5aa60c86ed7d2d570c5f5f2/crates/xcpc-judge/src/practice.rs#L656-L900) 与手册第 7 节 | `image/trace.cpp`、`image/observe.cpp`、`image/observe.py`、`observation.py`。节点 07、11、12 和浏览器实测断点、一步、继续、栈、日志、ASan 和 UBSan | C++ 使用基本块或显式断点，Python 为主线程行事件。没有宿主任意调试命令、附加他人进程或任意表达式求值 |
 
 ## 审查与修复记录
+
+- 在已缓存的镜像上，直接使用原站带摘要的 FROM 时，BuildKit 的 load metadata 与 resolve 曾各耗时 42.1 秒。改为先核验官方摘要、映射到本地别名、拒绝覆盖同名异物并核对镜像根层后，这两项约为 0.0 秒，缓存构建 1.159 秒。含真实自检的独立安装曾测得 GNU++17 14.10 秒、GNU++20 7.37 秒、Python 3 5.51 秒。这些时间依赖此机缓存和系统负载，不能据此推断网络下载速度。
+- 原先 2 MiB 输入和 256 KiB 输出无法覆盖借还记录的最大规模。现已按角色分级限流，同时保留总时限、内存、队列、报告和每日容量上限。节点 20、21 和 Django 07 验证 n=q=200000，固定输入 5,200,014 字节，输出 200,000 行共 3,400,000 字节未截断。一次真实进程记录为 208 ms、5,076 KiB，含编译和整批调度 1,541 ms。等值序列单独验证了生成、独立校验及两种求和方法。普通小输入输出 400,000 字节仍判 OLE。
+- 一次并行验收中发现，旧管理器回收未被本注册表引用的镜像时，可能影响同一引擎中另一份测试注册表。现按注册表绑定独占标签，回收前复核归属、镜像 ID 和入口指纹，保留无法证明归属的旧缓存。第 23 项已真实验证跨注册表互不影响。另将 MLE 测试夹具的时限放到 5 秒，避免在高负载下先触发 TLE。正常用例的时限设置不变。
+- 第 22 项确认重放时自定义检查器与浮点容差保持一致。第 21 项还覆盖手动单跑大生成器。两条内网监听均已验证未提供客户端证书时无法取得响应，正确证书可读取状态。
+- 反例和模板按每页 16 条读取摘要，按授权单独加载源码和样例。五线程同请求去重和并发队列测试均已通过。
 
 - 把实验菜单与实际教学源码分离，只有选择实验才会请求副本并按同一来源记帮助。独立检测禁止读取历史工作区与运行材料，服务端隐藏站内检测输入、期望和差异。
 - 限制跨角色入口，校验编译与运行环境，不接受用户指定 URL、镜像、命令、参数或路径前缀。对不可信编译器诊断使用有界扫描，只跳到当前目标已有文件。

@@ -229,6 +229,30 @@ class PlanningTest(unittest.TestCase):
             with self.assertRaises(Unavailable):
                 inspect_engine()
 
+    def test_offline_base_alias_is_verified_before_and_after_binding(self):
+        from runner.manager import GCC, _base, _local_tag
+
+        parent = {"Id": "sha256:" + "1" * 64, "RepoDigests": [GCC]}
+        with (
+            patch("runner.manager._inspect", side_effect=[parent, None, parent]),
+            patch("runner.manager.docker") as command,
+        ):
+            self.assertEqual(_base(GCC), parent)
+            command.assert_called_once_with(["image", "tag", parent["Id"], _local_tag(GCC)])
+        for replies in (
+            [{**parent, "RepoDigests": ["untrusted@sha256:" + "1" * 64]}],
+            [parent, {"Id": "sha256:" + "2" * 64}],
+        ):
+            with (
+                patch("runner.manager._inspect", side_effect=replies),
+                patch("runner.manager.docker") as command,
+            ):
+                with self.assertRaises(Unavailable):
+                    _base(GCC)
+                command.assert_not_called()
+        with self.assertRaises(Invalid):
+            _base("https://example.com")
+
     def test_failed_install_preserves_active_version(self):
         original = {
             "active": {"cpp17": {"enabled": True, "version": "old"}},
@@ -324,3 +348,40 @@ class PlanningTest(unittest.TestCase):
         with patch("runner.service.time.monotonic", return_value=95):
             scheduler.collect()
             self.assertFalse(scheduler.jobs)
+
+    def test_registry_never_removes_foreign_or_legacy_artifacts(self):
+        from runner.manager import IMAGE_LABEL, OWNER_LABEL, _collect, _retire
+
+        owned = {"owner": "1" * 24, "fingerprint": "a" * 64, "image": "sha256:" + "a" * 64}
+        unowned = {"owner": "2" * 24, "fingerprint": "a" * 64, "image": "sha256:" + "b" * 64}
+        legacy = {"image": "sha256:" + "c" * 64}
+        source = {"active": {}, "previous": {}, "pending": []}
+        with patch("runner.manager.registry_identity", return_value=owned["owner"]):
+            for entry in (unowned, legacy, owned):
+                _retire(source, entry)
+            self.assertEqual(len(source["pending"]), 1)
+            source["pending"].extend([{**unowned, "after": 0}, {**legacy, "after": 0}])
+            source["pending"][0]["after"] = 0
+            labels = {OWNER_LABEL: owned["owner"], IMAGE_LABEL: owned["fingerprint"]}
+            info = {"Id": owned["image"], "Config": {"Labels": labels}}
+            with (
+                patch("runner.manager._inspect", return_value=info),
+                patch("runner.manager.docker") as remove,
+            ):
+                _collect(source)
+            remove.assert_called_once_with(
+                [
+                    "image",
+                    "rm",
+                    "--no-prune",
+                    "codebench-runtime:" + owned["owner"] + "-" + owned["fingerprint"],
+                ],
+                allow_failure=True,
+            )
+            self.assertFalse(source["pending"])
+            _retire(source, owned)
+            source["active"]["cpp17"] = owned
+            source["pending"][0]["after"] = 0
+            with patch("runner.manager.docker") as remove:
+                _collect(source)
+                remove.assert_not_called()

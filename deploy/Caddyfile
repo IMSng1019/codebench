@@ -1,0 +1,41 @@
+{
+    admin off
+    auto_https disable_redirects
+    http_port 8080
+    https_port 8443
+    skip_install_trust
+    servers {
+        timeouts {
+            read_header 15s
+            read_body 90s
+            idle 60s
+        }
+    }
+}
+
+http://{$CB_DOMAIN} {
+    redir https://{$CB_DOMAIN}{$CB_PORT_SUFFIX:}{uri} permanent
+}
+
+https://{$CB_DOMAIN} {
+    header -Server
+    @archive path /api/archive/import
+    @normal not path /api/archive/import
+    @assets path /assets/*
+    request_body @archive {
+        max_size 128MiB
+    }
+    request_body @normal {
+        max_size 40MiB
+    }
+    encode @assets zstd gzip
+    reverse_proxy web:8000 {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-Proto https
+        flush_interval -1
+        transport http {
+            dial_timeout 5s
+            response_header_timeout 265s
+        }
+    }
+}

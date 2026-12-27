@@ -6,6 +6,7 @@ import os
 import queue
 import re
 import signal
+import socket
 import ssl
 import threading
 import time
@@ -22,6 +23,7 @@ from .protocol import (
     Cancelled,
     Invalid,
     Unavailable,
+    build_for_slot,
     choice,
     number,
     obj,
@@ -140,12 +142,12 @@ class Scheduler:
                 all(t["language"] in environments for t in plan["programs"].values()),
                 "所需语言环境未启用",
             )
-            needed = "observe" if plan["mode"] == "debugger" else plan["build"]
-            require(
-                needed
-                in environments[plan["programs"]["main"]["language"]].get("supports", ["release"]),
-                "此构建未通过隔离环境自检",
-            )
+            for role, program in plan["programs"].items():
+                require(
+                    build_for_slot(plan, role)
+                    in environments[program["language"]].get("supports", ["release"]),
+                    "此构建未通过隔离环境自检",
+                )
         with self.lock:
             item = self.jobs.get(task)
             if not item and starting:
@@ -266,6 +268,14 @@ class Router(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # SO_REUSEADDR on Windows permits competing listeners. A stale service
+    # must fail startup loudly instead of winning a random subset of jobs.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, address, tls, allowed, service):
         super().__init__(address, Router)

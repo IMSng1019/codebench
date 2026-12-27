@@ -39,14 +39,60 @@ def enabled(user):
     return not MemorySettings.objects.filter(user=user, enabled=False).exists()
 
 
-def public(row):
+def evidence_ids(row):
+    # The first format held just problem IDs. Enriched references additionally
+    # pin a confirmed cause and attempt timestamp, never the reflection or code.
+    return [entry["id"] if isinstance(entry, dict) else entry for entry in row.evidence]
+
+
+def _attempt_refs(user, problem_ids):
+    ids = sorted(set(problem_ids))
+    by_problem = {}
+    for start in range(0, len(ids), 300):
+        attempts = (
+            Attempt.objects.filter(
+                user=user,
+                problem_id__in=ids[start : start + 300],
+                finished_at__isnull=False,
+            )
+            .exclude(status__in=("paused", "skipped", "interrupted"))
+            .order_by("-finished_at", "-id")
+        )
+        for problem, created, skills, cause in attempts.values_list(
+            "problem_id", "created_at", "skill_ids", "cause"
+        ):
+            ref = {"id": problem, "date": created.isoformat(), "cause": cause}
+            by_problem.setdefault(problem, []).append((ref, skills))
+    return by_problem
+
+
+def _unsupported(user, memories):
+    current = _attempt_refs(user, (pid for row in memories for pid in evidence_ids(row)))
+    invalid = set()
+    for row in memories:
+        if row.kind == "mistake" and len(set(evidence_ids(row))) < 2:
+            invalid.add(row.pk)
+        for key, stored in zip(evidence_ids(row), row.evidence, strict=True):
+            if not any(
+                (not isinstance(stored, dict) or stored == ref)
+                and (not row.skill or row.skill in skills)
+                and (row.kind != "mistake" or ref["cause"])
+                for ref, skills in current.get(key, [])
+            ):
+                invalid.add(row.pk)
+                break
+    return invalid
+
+
+def public(row, *, unverified=False):
     return {
         "id": row.pk,
         "kind": row.kind,
         "text": row.text,
         "skill": row.skill,
         "source": f"个人确认 · 会话 {row.origin_id}" if row.origin_id else "本人填写",
-        "evidence": row.evidence,
+        "evidence": evidence_ids(row),
+        "unverified": unverified,
         "pinned": row.pinned,
         "state": row.state,
         "expires": row.expires.isoformat() if row.expires else None,
@@ -74,12 +120,15 @@ def relevant(user, scope, subject):
     if not enabled(user):
         return []
     skills = related_skills(user, scope, subject)
-    return list(
+    rows = list(
         Memory.objects.filter(user=user, state="active")
         .filter(Q(skill="") | Q(skill__in=skills))
         .filter(Q(expires__isnull=True) | Q(expires__gt=timezone.now()))
-        .order_by("-pinned", "-verified", "-updated", "-pk")[:5]
+        .order_by("-verified", "-updated", "-pk")
     )
+    retired = _unsupported(user, rows)
+    rows.sort(key=lambda row: (not row.pinned, not row.skill))
+    return [row for row in rows if row.pk not in retired][:5]
 
 
 def source(row):
@@ -136,19 +185,29 @@ def fields(user, data, *, restoring=False):
     evidence = list(dict.fromkeys(text(value, 240) for value in items(data.get("evidence", []), 10)))
     if kind == "mistake" and (not skill or len(evidence) < 2):
         raise Error("重复卡点需指定技能，并确认至少两道不同练习的证据。")
+    confirmed = []
     if evidence:
-        rows = Attempt.objects.filter(user=user, problem_id__in=evidence, finished_at__isnull=False)
-        valid = {
-            row.problem_id
-            for row in rows
-            if (
-                not skill
-                or skill in row.skill_ids
-                or skill in PROBLEMS.get(row.problem_id, {}).get("skills", [])
+        rows = _attempt_refs(user, evidence)
+        previous = {}
+        if restoring:
+            for ref in items(data.get("evidenceRefs", []), 10):
+                if not isinstance(ref, dict) or not isinstance(ref.get("id"), str):
+                    raise Error("记忆来源格式无效。")
+                previous[ref["id"]] = ref
+        for key in evidence:
+            found = next(
+                (
+                    entry
+                    for entry, skills in rows.get(key, [])
+                    if (not skill or skill in skills)
+                    and (kind != "mistake" or entry["cause"])
+                    and (key not in previous or previous[key] == entry)
+                ),
+                None,
             )
-            and (kind != "mistake" or row.cause)
-        }
-        if valid != set(evidence):
+            if found:
+                confirmed.append(found)
+        if len(confirmed) != len(evidence):
             raise Error("请使用本人的已结束练习，重复卡点还需有对应技能的错因记录。")
     expires = expiry(data.get("expires"))
     if not restoring and expires and expires <= timezone.now():
@@ -157,7 +216,7 @@ def fields(user, data, *, restoring=False):
         "kind": kind,
         "text": content,
         "skill": skill,
-        "evidence": evidence,
+        "evidence": confirmed,
         "expires": expires,
         "pinned": flag(data, "pinned"),
         "state": choice(data.get("state", "active"), STATES, "记忆状态"),
@@ -186,7 +245,7 @@ def review_memories(user, skill, evidence, independent):
     )
     retired = []
     for row in rows:
-        if evidence in row.evidence:
+        if evidence in evidence_ids(row):
             continue
         successes = list(row.recent_successes)
         if not independent:
@@ -205,6 +264,8 @@ def review_memories(user, skill, evidence, independent):
 
 
 def settings_data(user):
+    saved = list(Memory.objects.filter(user=user).order_by("-pinned", "-updated"))
+    invalid = _unsupported(user, saved)
     attempts = Attempt.objects.filter(user=user, finished_at__isnull=False).exclude(cause="")
     mistakes = {}
     for entry in attempts.order_by("-finished_at")[:250]:
@@ -213,14 +274,12 @@ def settings_data(user):
             {
                 "id": entry.problem_id,
                 "cause": CAUSES.get(entry.cause, entry.cause),
-                "skills": entry.skill_ids or PROBLEMS.get(entry.problem_id, {}).get("skills", []),
+                "skills": entry.skill_ids,
             },
         )
     return {
         "enabled": enabled(user),
-        "memories": [
-            public(row) for row in Memory.objects.filter(user=user).order_by("-pinned", "-updated")
-        ],
+        "memories": [public(row, unverified=row.pk in invalid) for row in saved],
         "lessons": [{"id": key, "title": value["title"]} for key, value in LESSONS.items()],
         "mistakes": list(mistakes.values()),
     }

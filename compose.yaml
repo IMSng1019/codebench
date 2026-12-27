@@ -1,0 +1,107 @@
+name: codebench
+x-common: &common
+  image: ${CB_IMAGE:-codebench-web:local}
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=384m
+  pids_limit: 128
+  volumes:
+    - site:/var/lib/codebench
+  environment: &environment
+    CB_SECRET_KEY: ${CB_SECRET_KEY:?generate .env first}
+    CB_HOSTS: ${CB_DOMAIN:?set CB_DOMAIN}
+    CB_IDLE_SECONDS: ${CB_IDLE_SECONDS:-14400}
+    CB_HSTS_SUBDOMAINS: ${CB_HSTS_SUBDOMAINS:-0}
+    CB_HSTS_PRELOAD: ${CB_HSTS_PRELOAD:-0}
+x-build: &build
+  context: ./.cache/release
+  network: none
+  args:
+    CB_BASE_IMAGE: ${CB_BASE_IMAGE:-docker.io/library/python@sha256:493c6c74ffc9a9c235ac232846b1fef2820e08dcdf3ac3218b31a9ca074ff66d}
+x-runtime: &runtime
+  <<: *common
+  restart: unless-stopped
+  environment:
+    <<: *environment
+    CB_RUNNER_IP: ${CB_RUNNER_IP:-}
+    CB_RUNNER_PORT: ${CB_RUNNER_PORT:-9443}
+    CB_MANAGER_PORT: ${CB_MANAGER_PORT:-9444}
+    CB_RUNNER_TLS: /etc/codebench/client
+  volumes:
+    - site:/var/lib/codebench
+    - type: bind
+      source: ${CB_RUNNER_CLIENT_DIR:-./.private/runner-client}
+      target: /etc/codebench/client
+      read_only: true
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  migrate:
+    <<: *common
+    build:
+      <<: *build
+      target: web
+    network_mode: none
+    command: ["python", "manage.py", "migrate", "--noinput"]
+  web:
+    <<: *runtime
+    mem_limit: 2g
+    env_file:
+      - path: ${CB_MODELS_FILE:-.env.models}
+        required: false
+        format: raw
+    healthcheck:
+      test: ["CMD","python","deploy/health.py"]
+      start_period: 12s
+      interval: 12s
+      timeout: 6s
+      retries: 5
+  worker:
+    <<: *runtime
+    profiles: [runner]
+    mem_limit: 1g
+    command: ["python","manage.py","runworker"]
+  maintenance:
+    <<: *common
+    profiles: [maintenance]
+    network_mode: none
+    volumes:
+      - site:/var/lib/codebench
+      - backups:/var/backups/codebench
+    entrypoint: ["python","manage.py"]
+    command: ["check","--deploy"]
+  proxy:
+    build:
+      <<: *build
+      target: proxy
+    image: ${CB_PROXY_IMAGE:-codebench-proxy:local}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 96
+    mem_limit: 384m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    volumes:
+      - certificates:/var/lib/caddy
+    environment:
+      CB_DOMAIN: ${CB_DOMAIN:?set CB_DOMAIN}
+      CB_PORT_SUFFIX: ${CB_PORT_SUFFIX:-}
+    depends_on:
+      web:
+        condition: service_healthy
+    ports:
+      - "${CB_BIND:-0.0.0.0}:${CB_HTTP_PORT:-80}:8080"
+      - "${CB_BIND:-0.0.0.0}:${CB_HTTPS_PORT:-443}:8443"
+volumes:
+  site:
+  backups:
+  certificates:

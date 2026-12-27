@@ -15,8 +15,10 @@ urlpatterns = [
     path("<uuid:run_id>/debug", views.debug),
     path("<uuid:run_id>/save", views.save),
     path("regressions", views.regressions),
+    path("regressions/cases", views.regression_cases),
     path("regressions/<uuid:record_id>/archive", views.archived_case),
     path("templates", views.templates),
+    path("templates/<uuid:template_id>", views.template_detail),
     path("templates/<uuid:template_id>/verify", views.verify),
     path("templates/<uuid:template_id>/delete", views.remove),
 ]

@@ -1,8 +1,9 @@
 from django.urls import path
 
-from . import archive, auth, contests, learning, personal, problems, workspaces
+from . import archive, auth, contests, diagnostics, learning, personal, problems, workspaces
 
 urlpatterns = [
+    path("diagnose", diagnostics.diagnose),
     path("help/context", learning.context_help),
     path("archive/export", archive.export_archive),
     path("archive/import", archive.import_archive),

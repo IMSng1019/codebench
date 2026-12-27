@@ -22,8 +22,10 @@ from pathlib import Path
 from .comparison import locations
 from .protocol import (
     MAX_BINARY,
+    MAX_INPUT,
     MAX_OUTPUT,
     MIB,
+    NORMAL_OUTPUT,
     BudgetExceeded,
     Cancelled,
     Unavailable,
@@ -241,7 +243,17 @@ class Capsule:
     """Bound stdin, stdout and stderr independently. Never use a TTY or shell."""
 
     def __init__(
-        self, lifetime, image, stage, program, build, files, timeout_ms, stdin, interactive=False
+        self,
+        lifetime,
+        image,
+        stage,
+        program,
+        build,
+        files,
+        timeout_ms,
+        stdin,
+        interactive=False,
+        output_limit=NORMAL_OUTPUT,
     ):
         lifetime.check()
         self.lifetime = lifetime
@@ -251,7 +263,8 @@ class Capsule:
         self.program = program
         self.is_binary = stage == "compile" and program["language"] != "python3"
         self.timeout = time.monotonic() + 12 + timeout_ms / 1000
-        self.limit = MAX_BINARY if self.is_binary else MAX_OUTPUT
+        cap = MAX_INPUT if program["role"] == "generator" else MAX_OUTPUT
+        self.limit = MAX_BINARY if self.is_binary else min(cap, output_limit)
         self.out, self.err = bytearray(), bytearray()
         self.excess = threading.Event()
         self.input = queue.Queue(maxsize=260)
@@ -529,7 +542,7 @@ class Sandbox:
                     self.cache.put(self.owner, key, binary)
         return report, Executable(program, build, image, binary, key)
 
-    def launch(self, executable, stdin, time_ms, interactive=False):
+    def launch(self, executable, stdin, time_ms, interactive=False, output_limit=NORMAL_OUTPUT):
         return Capsule(
             self.lifetime,
             executable.image,
@@ -540,10 +553,11 @@ class Sandbox:
             time_ms,
             stdin,
             interactive=interactive,
+            output_limit=output_limit,
         )
 
-    def run(self, executable, stdin, time_ms):
-        with self.launch(executable, stdin, time_ms) as task:
+    def run(self, executable, stdin, time_ms, output_limit=NORMAL_OUTPUT):
+        with self.launch(executable, stdin, time_ms, output_limit=output_limit) as task:
             item, _ = task.finish()
         if executable.build == "debug":
             pcs = _PC.findall(item["stderr"])[:256]

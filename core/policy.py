@@ -69,7 +69,7 @@ def problem_exists(user, ref):
 
 def current_attempt(user, ref, mode="practice"):
     problem = PROBLEMS.get(ref, {})
-    attempt, _ = Attempt.objects.get_or_create(
+    attempt, new = Attempt.objects.get_or_create(
         user=user,
         problem_id=ref,
         finished_at=None,
@@ -80,6 +80,21 @@ def current_attempt(user, ref, mode="practice"):
             "revisited": Attempt.objects.filter(user=user, problem_id=ref).exists(),
         },
     )
+    if new:
+        exposure = Evidence.objects.filter(user=user, kind="exposure", ref=ref).first()
+        # A fresh retry on another day can be a recall, never a first encounter.
+        if exposure and (
+            mode != "independent" or timezone.localdate(exposure.created_at) >= timezone.localdate()
+        ):
+            attempt.help_level = 5
+            attempt.help_log = [
+                {
+                    "source": exposure.detail.get("source", "讲解记录"),
+                    "level": 5,
+                    "at": exposure.created_at.isoformat(),
+                }
+            ]
+            attempt.save(update_fields=["help_level", "help_log"])
     return attempt
 
 
@@ -88,7 +103,23 @@ def record_help(user, kind, ref, level, source):
     guard_ai(user, kind, ref)
     if kind not in ("problem", "review") or not problem_exists(user, ref):
         return
-    attempt = current_attempt(user, ref)
+    attempt = Attempt.objects.filter(user=user, problem_id=ref, finished_at=None).first()
+    if (
+        not attempt
+        and Attempt.objects.filter(user=user, problem_id=ref, finished_at__isnull=False).exists()
+    ):
+        if level >= 2:
+            Evidence.objects.get_or_create(
+                user=user,
+                key="exposure:" + ref,
+                defaults={
+                    "kind": "exposure",
+                    "ref": ref,
+                    "detail": {"source": str(source)[:100]},
+                },
+            )
+        return
+    attempt = attempt or current_attempt(user, ref)
     if attempt.verified_at:
         # Later discussion must not change the independence of a solved version.
         return
@@ -254,6 +285,7 @@ def plan_problem(user, problem_id):
         kind="problem",
         defaults={
             "pinned": True,
+            "intent": "problem",
             "done": False,
             "postponed_until": None,
             "reason": "你加入了这道练习。",

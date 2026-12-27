@@ -23,6 +23,7 @@ from runner.protocol import (
     MODES,
     Invalid,
     Unavailable,
+    build_for_slot,
     choice,
     identifier,
     number,
@@ -215,11 +216,11 @@ def _replay_or_shrink(user, snapshot, data, plan):
         }
         return source, None
     require("format" not in data, "重放无需缩减格式")
-    require(
-        saved["compare"]["mode"] == "tokens" and saved["build"] == "release",
-        "新旧回放使用正常构建和 token 规则。其他类型请在原配置中手动重放。",
-    )
-    plan["programs"]["other"] = restore_plan(source)["programs"]["main"]
+    plan.update(build=saved["build"], compare=saved["compare"])
+    old = restore_plan(source)["programs"]
+    plan["programs"]["other"] = old["main"]
+    if "checker" in old:
+        plan["programs"]["checker"] = old["checker"]
     return source, source.snapshot
 
 
@@ -345,7 +346,7 @@ def _make_plan(user, snapshot, data, suite=None):
 
 def _required_cases(examples, saved):
     yield from examples
-    for row in saved.iterator(chunk_size=16):
+    for row in saved.defer("provenance").iterator(chunk_size=1):
         yield {"name": row.name, "input": row.input, "expected": row.expected}
 
 
@@ -361,7 +362,8 @@ def compact_plan(plan):
 def restore_plan(run):
     programs = {}
     for role, saved in run.config["programs"].items():
-        snapshot = run.previous if role == "other" else run.snapshot
+        historic = role == "other" or (run.mode == "replay" and role == "checker")
+        snapshot = run.previous if historic else run.snapshot
         require(
             snapshot and snapshot.user_id == run.user_id and snapshot.workspace.user_id == run.user_id,
             "运行目标归属不匹配",
@@ -407,14 +409,12 @@ def enqueue(user, data, suite=None):
     ready = health()
     if not ready["available"]:
         raise Unavailable(ready["reason"])
-    for source_code in plan["programs"].values():
+    for role, source_code in plan["programs"].items():
         lang = source_code["language"]
         if lang not in ready["languages"]:
             raise Unavailable(f"目标 {source_code['id']} 需要的 {lang} 运行环境尚未启用")
-    env = ready["environments"][plan["programs"]["main"]["language"]]
-    needed = "observe" if plan["mode"] == "debugger" else plan["build"]
-    if needed not in env.get("supports", ["release"]):
-        raise Unavailable("本语言的诊断构建未通过隔离环境自检")
+        if build_for_slot(plan, role) not in ready["environments"][lang].get("supports", ["release"]):
+            raise Unavailable("本语言的诊断构建未通过隔离环境自检")
     reserved = plan["budget"] * 1000
     compact = compact_plan(plan)
     storage = len(json.dumps(compact)) + MAX_PAYLOAD
@@ -501,7 +501,17 @@ def save_regression(user, run_id, data):
 
 def export_data(user):
     data = []
-    for row in Regression.objects.filter(user=user).select_related("source__snapshot"):
+    for row in (
+        Regression.objects.filter(user=user)
+        .select_related("source__snapshot")
+        .defer(
+            "source__snapshot__files",
+            "source__snapshot__cases",
+            "source__snapshot__targets",
+            "source__snapshot__folders",
+        )
+        .iterator(chunk_size=1)
+    ):
         data.append(
             {
                 "kind": "regression",
@@ -517,7 +527,17 @@ def export_data(user):
                 or row.provenance.get("archive", {}),
             }
         )
-    for row in Template.objects.filter(user=user).select_related("latest__snapshot"):
+    for row in (
+        Template.objects.filter(user=user)
+        .select_related("latest__snapshot")
+        .defer(
+            "latest__snapshot__files",
+            "latest__snapshot__cases",
+            "latest__snapshot__targets",
+            "latest__snapshot__folders",
+        )
+        .iterator(chunk_size=1)
+    ):
         data.append(
             {
                 "kind": "template",

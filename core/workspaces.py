@@ -23,7 +23,7 @@ from .policy import active_check, active_contest, current_attempt, record_help, 
 from .problems import INDEX, statement_for
 
 MAX_FILES = 128
-MAX_TOTAL = 8 * protocol.MIB
+MAX_TOTAL = 12 * protocol.MIB
 EXTRA_TYPES = (".in", ".out", ".ans", ".txt", ".md", ".json", ".IN", ".ANS", ".OUT")
 TYPES = protocol.SOURCE_SUFFIXES + EXTRA_TYPES
 DEFAULT_CPP = """#include <bits/stdc++.h>
@@ -71,7 +71,7 @@ def _paths(files, folders):
         )
         size += len(protocol.text(content, limit, "文件内容").encode())
     if size > MAX_TOTAL:
-        raise Error("文件总大小超过 8 MiB。")
+        raise Error("文件总大小超过 12 MiB。")
     for folder in folders:
         protocol.text(folder, 180, "目录")
         protocol.safe_path(folder + "/entry.cpp")
@@ -445,7 +445,7 @@ def apply_change(user, snapshot, files, copy=False):
 def read_archive(raw):
     """Bounded in-memory decoding. No filenames or symlinks are materialized on disk."""
     try:
-        archive = base64.b64decode(check_string(raw, 12_000_000), validate=True)
+        archive = base64.b64decode(check_string(raw, 19_000_000), validate=True)
         with zipfile.ZipFile(io.BytesIO(archive)) as zf:
             files, folders = {}, []
             if len(zf.infolist()) > MAX_FILES + 64:

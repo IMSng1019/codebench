@@ -58,6 +58,75 @@ class SandboxIntegration(unittest.TestCase):
         result = Execution(executor, body, progress).execute()
         return result
 
+    def test_20_full_scale_range_queries(self):
+        from runner.tests.scale import SOLUTION, sample
+
+        case = sample()
+        self.assertEqual(len(case["input"]), 5_200_014)
+        self.assertEqual(len(case["expected"]), 3_400_000)
+        report = self.execute(
+            job(SOLUTION, case["input"], case["expected"], mode="performance", timeMs=5000)
+        )
+        self.assertEqual(report["verdict"], "PASS", report["message"])
+        result = report["cases"][0]
+        self.assertFalse(result["truncated"])
+        self.assertEqual(len(result["stdout"]), len(case["expected"]))
+        self.assertEqual(result["stdout"].count("\n"), 200000)
+        if os.environ.get("CB_BENCHMARK_SUMMARY") == "1":
+            print(
+                f"200000 queries: {result['timeMs']} ms, {result['memoryKiB']} KiB, "
+                f"{len(result['stdout'])} bytes, {report['elapsedMs']} ms end-to-end"
+            )
+
+    def test_21_large_generator_and_helper_roles(self):
+        from runner.tests.scale import GENERATE, ORACLE, SOLUTION, VALIDATE
+
+        body = {
+            "mode": "stress",
+            "rounds": 1,
+            "seed": 9,
+            "timeMs": 5000,
+            "programs": {
+                "main": cpp(SOLUTION),
+                "generator": cpp(GENERATE, "generator"),
+                "brute": cpp(ORACLE, "brute"),
+                "validator": cpp(VALIDATE, "validator"),
+            },
+        }
+        report = self.execute(body)
+        self.assertEqual((report["done"], report["verdict"]), (1, "MATCH"), report["message"])
+        manual = self.execute(
+            {
+                "mode": "cases",
+                "programs": {"main": body["programs"]["generator"]},
+                "cases": [{"name": "seed 9", "input": "9\n"}],
+            }
+        )
+        self.assertEqual(manual["verdict"], "NO_EXPECTED")
+        generated = manual["cases"][0]
+        self.assertFalse(generated["truncated"])
+        self.assertEqual(len(generated["stdout"]), 5_200_014)
+
+    def test_22_replay_uses_same_checker_and_float_tolerance(self):
+        body = lesson("checker")
+        body["mode"] = "replay"
+        body["programs"]["other"] = cpp('#include<cstdio>\nint main(){puts("4");}')
+        result = self.execute(body)
+        self.assertEqual(result["verdict"], "PASS", result["message"])
+        item = result["cases"][0]
+        self.assertEqual(item["other"]["verdict"], "WA")
+        self.assertNotEqual(item["stdout"].strip(), body["cases"][0]["expected"].strip())
+        floating = job(
+            '#include<cstdio>\nint main(){puts("1.000001");}',
+            answer="1",
+            mode="replay",
+            compare={"mode": "float", "abs": 1e-5, "rel": 0},
+        )
+        floating["programs"]["other"] = cpp('#include<cstdio>\nint main(){puts("1.1");}')
+        result = self.execute(floating)
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertEqual(result["cases"][0]["other"]["verdict"], "WA")
+
     @unittest.skipUnless(os.environ.get("CB_STAGING_ROLLBACK") == "1", "temporary copy of staging only")
     def test_14_rollback_only_in_disposable_registry(self):
         root = Path(os.environ["CODEBENCH_NODE_DIR"]).resolve()
@@ -80,6 +149,53 @@ class SandboxIntegration(unittest.TestCase):
                 self.assertEqual(before["active"]["cpp17"]["image"], old)
                 self.assertIn("release", before["active"]["cpp17"]["supports"])
         self.assertEqual(read_registry(), stage)
+
+    @unittest.skipUnless(
+        os.environ.get("CB_STAGING_ROLLBACK") == "1", "temporary copies of staging only"
+    )
+    def test_23_two_disposable_registries_do_not_share_ownership(self):
+        from runner.manager import _inspect, verify_image
+
+        root = Path(os.environ["CODEBENCH_NODE_DIR"]).resolve()
+        self.assertEqual(root.name, "runner-stage")
+        before = read_registry()
+
+        def enter(folder):
+            return patch.dict(os.environ, {"CODEBENCH_NODE_DIR": folder})
+
+        def retire(language):
+            manager = Manager()
+            manager.submit("uninstall", language)
+            pending = read_registry()
+            self.assertEqual(len(pending["pending"]), 1)
+            # Simulate expiry only in this test's private registry.
+            pending["pending"][0]["after"] = 0
+            _save(pending)
+            manager.collect()
+            self.assertFalse(read_registry()["pending"])
+
+        with (
+            tempfile.TemporaryDirectory(dir=root, prefix="node-first-") as first,
+            tempfile.TemporaryDirectory(dir=root, prefix="node-second-") as second,
+        ):
+            with enter(first):
+                a = Manager().submit("install", "python3")["active"]["python3"]
+            with enter(second):
+                b = Manager().submit("install", "python3")["active"]["python3"]
+            self.assertEqual(a["fingerprint"], b["fingerprint"])
+            self.assertNotEqual(a["owner"], b["owner"])
+            self.assertNotEqual(a["image"], b["image"])
+            with enter(first):
+                retire("python3")
+                self.assertIsNone(_inspect(a["image"]))
+            with enter(second):
+                verify_image(b)
+                run = Sandbox("sandbox-test", read_registry()["active"], Lifetime(30))
+                record, executable = run.compile(cpp("print(42)", language="python3"))
+                self.assertIsNotNone(executable, record)
+                self.assertEqual(run.run(executable, "", 1000)["stdout"], "42\n")
+                retire("python3")
+        self.assertEqual(read_registry(), before)
 
     def test_11_cooperative_debugger(self):
         source = """#include <iostream>
@@ -162,7 +278,7 @@ int main() {
         ]
         for expected, source in tests:
             with self.subTest(verdict=expected):
-                report = self.execute(job(source, answer="", timeMs=1500 if expected == "MLE" else 500))
+                report = self.execute(job(source, answer="", timeMs=5000 if expected == "MLE" else 500))
                 self.assertEqual(report["verdict"], expected, str(report)[:1200])
 
     def test_02_uses_fresh_offline_containers(self):

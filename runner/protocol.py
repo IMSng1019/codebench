@@ -10,12 +10,14 @@ import unicodedata
 from pathlib import PurePosixPath
 
 MIB = 1024 * 1024
-MAX_INPUT = 2 * MIB
-MAX_OUTPUT = 256 * 1024
+MAX_INPUT = 6 * MIB
+NORMAL_OUTPUT = 256 * 1024
+MAX_OUTPUT = 4 * MIB
+MAX_BATCH = 12 * MIB
 MAX_SOURCE = 512 * 1024
 MAX_SOURCES = 2 * MIB
 MAX_CASES = 64
-MAX_PAYLOAD = 16 * MIB
+MAX_PAYLOAD = 24 * MIB
 MAX_BUDGET = 180
 MAX_BINARY = 12 * MIB
 LANGUAGES = ("cpp17", "cpp20", "python3")
@@ -165,7 +167,7 @@ def validate_cases(cases, empty=False):
         if expected is not None:
             text(expected, MAX_OUTPUT, "预期输出")
         size += len(data.encode()) + len((expected or "").encode())
-        require(size <= 8 * MIB, "一批测试数据合计不能超过 8 MiB")
+        require(size <= MAX_BATCH, "一批测试数据合计不能超过 12 MiB")
         item = {"name": name, "input": data, "expected": expected}
         if "explanation" in case:
             item["explanation"] = text(case["explanation"], 2048, "用例说明")
@@ -200,7 +202,10 @@ def paired_cases(files):
     require(isinstance(files, dict) and 1 <= len(files) <= 192, "批量配对最多允许 192 个文件")
     by_path = {}
     for path in files:
-        safe_path(path, (".in", ".out", ".ans", ".IN", ".OUT", ".ANS"))
+        require(isinstance(path, str), "用例文件名无效")
+        suffix = PurePosixPath(path).suffix
+        require(suffix.casefold() in (".in", ".ans", ".out"), "请只提供 .in、.ans 或 .out 文件")
+        safe_path(path, (suffix,))
         require(path.casefold() not in by_path, "用例文件重名，请先重命名")
         by_path[path.casefold()] = path
 
@@ -216,6 +221,14 @@ def paired_cases(files):
         answer = by_path.get(stem.casefold() + ".ans") or by_path.get(stem.casefold() + ".out")
         pairs.append({"name": stem, "input": files[path], "expected": files.get(answer)})
     return validate_cases(pairs)
+
+
+def build_for_slot(plan, slot):
+    if slot == "main":
+        return "observe" if plan["mode"] == "debugger" else plan["build"]
+    if slot == "other" and plan["mode"] == "replay":
+        return plan["build"]
+    return "release"
 
 
 def validate_job(body):
@@ -260,11 +273,13 @@ def validate_job(body):
     if mode == "property" and body.get("property") == "custom":
         slots.add("property")
     if check["mode"] == "checker":
-        require(mode in ("cases", "stress", "shrink"), "该模式不使用定制检查器")
+        require(mode in ("cases", "stress", "shrink", "replay"), "该模式不使用定制检查器")
         slots.add("checker")
-    if mode in ("course", "performance", "prepare", "template", "replay"):
+    if mode in ("course", "performance", "prepare", "template"):
         require(build == "release", "该模式必须使用正常竞赛构建")
-    if mode in ("course", "template", "replay"):
+    if mode == "replay":
+        require(all(c["expected"] is not None for c in cases), "重放缺少已核对的预期")
+    if mode in ("course", "template"):
         require(
             check["mode"] == "tokens" and all(c["expected"] is not None for c in cases),
             "该模式要求提供预期输出并按 token 比较",
@@ -289,7 +304,11 @@ def validate_job(body):
         elif slot not in ("main", "other"):
             require(target["role"] == slot, f"请配置用途为 {slot} 的目标")
     if build != "release" and mode != "debugger":
-        require(programs["main"]["language"] != "python3", "Python 仅支持标准运行")
+        require(
+            programs["main"]["language"] != "python3"
+            and (mode != "replay" or programs["other"]["language"] != "python3"),
+            "Python 仅支持标准运行",
+        )
     if mode == "prepare":
         require(len(programs["main"]["sources"]) == 1, "最终复测只接受一个文件")
     allowed = {"mode", "programs", "build", "cases", "compare", "timeMs", "budget"}

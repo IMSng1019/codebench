@@ -13,6 +13,86 @@ from .test_concurrency import race
 
 
 class Learning(TestCase):
+    def test_defer_draft_keeps_content_and_review_mode_survives_pin(self):
+        snapshot = send(self.client, "workspaces/open", ref="library").json()["snapshot"]
+        self.assertEqual(self.client.get("/api/dashboard").json()["tasks"][0]["kind"], "resume")
+        send(self.client, "plan", kind="resume", ref="library", action="defer")
+        state = self.client.get("/api/dashboard").json()
+        self.assertNotIn("library", [t["ref"] for t in state["tasks"]])
+        self.assertEqual(state["drafts"][0]["workspace"], snapshot["workspace"])
+        send(self.client, "plan", kind="problem", ref="library", action="remove")
+        solved = self.grade("library", independent=False)
+        Attempt.objects.filter(pk=solved["id"]).update(finished_at=timezone.now() - timedelta(days=1))
+        send(self.client, "plan", kind="review", ref="library", action="pin")
+        self.assertEqual(self.client.get("/api/dashboard").json()["tasks"][0]["kind"], "review")
+        send(self.client, "plan", kind="review", ref="library", action="defer", days=3)
+        self.assertFalse(self.client.get("/api/dashboard").json()["reviews"][0]["ready"])
+        self.grade("library")
+        state = self.client.get("/api/dashboard").json()
+        self.assertEqual(state["growth"]["xp"], 10)
+        self.assertFalse(state["reviews"][0]["ready"])
+
+    def test_ordinary_retry_does_not_advance_independent_due_date(self):
+        first = self.grade("library")
+        yesterday = timezone.now() - timedelta(days=1)
+        Attempt.objects.filter(pk=first["id"]).update(
+            created_at=yesterday, finished_at=yesterday, verified_at=yesterday
+        )
+        self.grade("library", independent=False)
+        state = self.client.get("/api/dashboard").json()
+        self.assertTrue(state["reviews"][0]["ready"])
+        self.assertEqual(state["reviews"][0]["stage"], 0)
+        self.assertEqual(state["growth"]["xp"], 10)
+        self.grade("library")
+        state = self.client.get("/api/dashboard").json()
+        self.assertEqual(state["growth"]["xp"], 15)
+        self.assertEqual(state["reviews"][0]["stage"], 1)
+        self.assertEqual(
+            state["reviews"][0]["due"], (timezone.localdate() + timedelta(days=3)).isoformat()
+        )
+
+    def test_verified_before_later_explanation_keeps_first_success(self):
+        s = send(self.client, "workspaces/open", ref="cooling").json()["snapshot"]
+        record_result(self.a, Snapshot.objects.get(pk=s["id"]), "first-proof", True, [])
+        send(self.client, "lesson", ref="icpc-4")
+        result = send(self.client, "attempts/finish", id=s["attempt"], rating="independent")
+        self.assertEqual(result.json()["status"], "independent")
+        self.assertEqual(Reward.objects.get().amount, 10)
+        send(self.client, "help", ref="cooling", kind="solution")
+        self.assertFalse(Attempt.objects.filter(user=self.a, finished_at=None).exists())
+        self.assertTrue(self.client.get("/api/dashboard").json()["skills"]["prefix"]["transfer"])
+
+    def test_worked_example_prevents_claiming_novel_transfer_in_all_views(self):
+        send(self.client, "lesson", ref="icpc-4")
+        d = self.client.get("/api/dashboard").json()
+        self.assertIn("cooling", d["seen"])
+        self.assertNotIn("cooling", [t["id"] for t in candidates(self.a, "lesson", "prefix")])
+        self.grade("cooling")
+        self.assertFalse(self.client.get("/api/dashboard").json()["skills"]["prefix"]["transfer"])
+        self.grade("segments")
+        growth = self.client.get("/api/dashboard").json()["growth"]
+        self.assertEqual(growth["xp"], 10)
+        self.assertEqual(len(growth["week"]["first"]), 1)
+        self.assertFalse(next(b["earned"] for b in growth["badges"] if b["name"] == "举一反三"))
+
+    def test_plan_recovers_when_manual_ac_was_incorrect(self):
+        send(self.client, "plan", kind="problem", ref="P8218", action="pin")
+        pk = send(self.client, "workspaces/open", ref="P8218").json()["snapshot"]["attempt"]
+        send(self.client, "attempts/finish", id=pk, external="AC")
+        self.assertTrue(Plan.objects.get().done)
+        send(self.client, "attempts/finish", id=pk, external="WA", correct=True)
+        self.assertFalse(Plan.objects.get().done)
+        self.assertTrue(Plan.objects.get().pinned)
+
+    def test_quiz_disclosure_and_same_day_repetition(self):
+        send(self.client, "quiz", kind="problem", ref="lab-segments", answer=0)
+        self.assertIn("segments", self.client.get("/api/dashboard").json()["seen"])
+        send(self.client, "workspaces/open", ref="cooling")
+        send(self.client, "help", ref="cooling", kind="solution")
+        self.grade("cooling")
+        self.assertFalse(self.client.get("/api/dashboard").json()["skills"]["prefix"]["transfer"])
+        self.assertEqual(self.client.get("/api/dashboard").json()["growth"]["xp"], 0)
+
     def setUp(self):
         self.a = User.objects.create_user("alpha")
         self.b = User.objects.create_user("beta")

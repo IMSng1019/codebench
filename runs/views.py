@@ -13,6 +13,7 @@ from core.policy import active_check, active_contest, guard_run, record_help, st
 from runner.lesson import lessons
 from runner.protocol import (
     LANGUAGES,
+    MAX_BATCH,
     Invalid,
     Unavailable,
     choice,
@@ -251,13 +252,27 @@ def cancel(request, run_id):
     return summary(run)
 
 
-def _regression(row):
+def _page(request, rows, label, serialize):
+    page = request.GET.get("page", "1")
+    require(page.isdecimal() and 1 <= len(page) <= 6 and int(page) > 0, "页码无效")
+    page = int(page)
+    start = (page - 1) * 16
+    # A row may have several MiB of examples. Never cache a whole page of
+    # materials or serialize source code into a listing.
+    subset = rows[start : start + 16]
+    return {
+        label: [serialize(row) for row in subset.iterator(chunk_size=1)],
+        "page": page,
+        "count": rows.count(),
+    }
+
+
+def _regression(row, detail=True):
     return {
         "id": str(row.pk),
         "problem": row.problem_id,
         "name": row.name,
-        "input": row.input,
-        "expected": row.expected,
+        **({"input": row.input, "expected": row.expected} if detail else {}),
         "notes": row.notes,
         "provenance": {
             key: value for key, value in row.provenance.items() if key in ("failure", "seed")
@@ -279,7 +294,29 @@ def regressions(request):
     rows = Regression.objects.filter(user=request.user)
     if "problem" in request.GET:
         rows = rows.filter(problem_id=request.GET["problem"])
-    return {"regressions": [_regression(row) for row in rows.order_by("-created_at")[:64]]}
+    rows = rows.defer("input", "expected").order_by("-created_at", "pk")
+    return _page(request, rows, "regressions", lambda row: _regression(row, False))
+
+
+@endpoint("POST")
+def regression_cases(request):
+    study_allowed(request.user)
+    obj(request.data, ("problem", "ids"))
+    ids = request.data.get("ids")
+    require(isinstance(ids, list) and 1 <= len(ids) <= 16, "请一次选择 1 到 16 条反例")
+    chosen = [services.uid(v) for v in ids]
+    rows = Regression.objects.filter(
+        user=request.user, pk__in=chosen, problem_id=text(request.data.get("problem"), 960, "题目标识")
+    ).defer("provenance")
+    by_id = {}
+    total = 0
+    for row in rows.iterator(chunk_size=1):
+        total += len(row.input.encode()) + len(row.expected.encode())
+        require(total <= MAX_BATCH, "所选回归数据超过 12 MiB，请分批重放")
+        by_id[row.pk] = {"name": row.name, "input": row.input, "expected": row.expected}
+    if len(by_id) != len(chosen):
+        raise Error("不能访问所选回归用例。", 404)
+    return {"cases": [by_id[k] for k in chosen]}
 
 
 @endpoint("GET")
@@ -290,7 +327,7 @@ def archived_case(request, record_id):
     return {"archive": summary or row.provenance.get("archive", {}), "local": bool(summary)}
 
 
-def _template(row, environments):
+def _template(row, environments, detail=True):
     state, version = "unverified", None
     if row.latest_id and row.latest.user_id == row.user_id:
         run = row.latest
@@ -301,9 +338,11 @@ def _template(row, environments):
         if not row.workspace or row.workspace.user_id != row.user_id:
             state = "stale"
         else:
-            head = Snapshot.objects.filter(
-                user=row.user, workspace=row.workspace, version=F("workspace__head")
-            ).first()
+            head = (
+                Snapshot.objects.only("files", "targets")
+                .filter(user=row.user, workspace=row.workspace, version=F("workspace__head"))
+                .first()
+            )
             try:
                 if not head or row.example != services.target_program(head, row.target):
                     state = "stale"
@@ -316,12 +355,13 @@ def _template(row, environments):
         "name": row.name,
         "problem": row.problem_id,
         "target": row.target,
-        "example": row.example,
-        "cases": row.cases,
+        "example": row.example if detail else {k: v for k, v in row.example.items() if k != "files"},
+        "caseCount": len(row.cases),
+        **({"cases": row.cases} if detail else {}),
         "status": state,
         "updated": row.updated_at.isoformat(),
         "latest": str(row.latest_id) if row.latest_id else None,
-        "archive": row.archive or None,
+        "archive": row.archive or None if detail else None,
         "version": version,
     }
 
@@ -334,7 +374,8 @@ def templates(request):
     if request.method == "GET":
         if "problem" in request.GET:
             rows = rows.filter(problem_id=request.GET["problem"])
-        return {"templates": [_template(row, env) for row in rows.order_by("-updated_at")[:64]]}
+        rows = rows.defer("latest__config", "archive").order_by("-updated_at", "pk")
+        return _page(request, rows, "templates", lambda row: _template(row, env, False))
     data = request.data
     obj(data, ("snapshot", "name", "target", "cases", "id"))
     snapshot = services.get_snapshot(request.user, data.get("snapshot"))
@@ -355,6 +396,17 @@ def templates(request):
         row.workspace, row.example, row.latest = snapshot.workspace, target, None
         row.save()
     return _template(row, env)
+
+
+@endpoint("GET")
+def template_detail(request, template_id):
+    study_allowed(request.user)
+    row = (
+        Template.objects.select_related("workspace", "latest")
+        .defer("latest__config")
+        .get(user=request.user, pk=template_id)
+    )
+    return _template(row, services.health()["environments"])
 
 
 @endpoint("POST")

@@ -251,6 +251,32 @@ class MemoryTests(TutorCase):
             post(self.client, "options", scope="lesson", subject="prefix").json()["memories"], []
         )
 
+    def test_correcting_the_attempt_removes_a_stale_misconception_from_teaching(self):
+        for key in ("library", "cooling"):
+            Attempt.objects.create(
+                user=self.user,
+                problem_id=key,
+                cause="adjacent",
+                skill_ids=["prefix"],
+                finished_at=timezone.now(),
+                status="failed",
+            )
+        memo = self.create(
+            kind="mistake",
+            text="先画出区间中的相邻对。",
+            skill="prefix",
+            evidence=["library", "cooling"],
+        )
+        destination = {"scope": "lesson", "subject": "prefix"}
+        messages = post(self.client, "options", **destination).json()["memories"]
+        self.assertEqual([m["id"] for m in messages], [memo["id"]])
+        signed = self.approved(memoryIds=[memo["id"]])
+        Attempt.objects.filter(user=self.user, problem_id="library").update(cause="overflow")
+        self.assertEqual(post(self.client, "send", **signed).status_code, 409)
+        self.assertTrue(get(self.client, "memory").json()["memories"][0]["unverified"])
+        self.assertEqual(post(self.client, "options", **destination).json()["memories"], [])
+        self.assertFalse(Usage.objects.exists())
+
     def test_archive_conflict_preview_and_no_usage_or_memory_revival(self):
         self.create(thread=self.thread.pk)
         self.turn(snapshotId=self.snapshot.pk, files=["main.cpp"])

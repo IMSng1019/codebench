@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import time
 import unittest
 import uuid
@@ -9,9 +10,11 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
+from django.db import connections
 from django.test import Client, TestCase, TransactionTestCase
 from django.utils import timezone
 
+from core.http import Error
 from core.models import Contest, Evidence, Reward, Snapshot, Workspace
 from core.policy import current_attempt
 from curriculum import PROBLEMS
@@ -252,6 +255,38 @@ class RunAPI(TestCase):
         self.assertEqual(self.start().status_code, 429)
         self.assertEqual(send(self.other, "start", snapshot=self.alt.pk).status_code, 200)
 
+    def test_replay_cannot_replace_original_checker_or_rules(self):
+        recipe = lessons()["multi"]
+        recipe["files"]["check.cpp"] = "int main(){}"
+        recipe["targets"].append(target("checker", "check.cpp"))
+        before = snapshot(self.alice, ref="local-counterexample", experiment=recipe)
+        trial = services.enqueue(
+            self.alice, {"snapshot": before.pk, "mode": "stress", "compare": {"mode": "checker"}}
+        )
+        # Fixed protocol fixture used only to exercise immutable plan reconstruction.
+        trial.state = "finished"
+        trial.result = {
+            "counterexample": {
+                "validated": True,
+                "input": "2 1\n0 -1\n2 2\n",
+                "slow": {"stdout": "0\n", "verdict": "OK"},
+                "verdict": "WA",
+            }
+        }
+        trial.save(update_fields=["state", "result"])
+        after = snapshot(self.alice, workspace=before.workspace, source="int main(){return 1;}")
+        payload = {"snapshot": after.pk, "mode": "replay", "source": str(trial.pk)}
+        replay = services.enqueue(self.alice, payload)
+        rebuilt = services.restore_plan(replay)
+        self.assertEqual(rebuilt["compare"], {"mode": "checker"})
+        self.assertEqual(rebuilt["programs"]["checker"]["files"], {"check.cpp": "int main(){}"})
+        self.assertEqual(
+            send(self.client, "start", **payload, compare={"mode": "tokens"}).status_code, 400
+        )
+        self.assertEqual(
+            send(self.other, "start", **{**payload, "snapshot": self.alt.pk}).status_code, 404
+        )
+
     def test_private_roles_cannot_include_other_entry_points(self):
         self.snap.files["solution.py"] = "print(1)"
         self.snap.files["checker.py"] = "print(2)"
@@ -285,6 +320,42 @@ class RunAPI(TestCase):
                     send(self.client, str(uuid.uuid4()) + "/debug", **payload).status_code, 400
                 )
             transport.assert_not_called()
+
+    def test_bounded_material_lists_and_private_details(self):
+        for i in range(18):
+            Regression.objects.create(
+                user=self.alice,
+                problem_id="library",
+                digest=str(i),
+                name=f"case-{i}",
+                input=f"private-{i}",
+                expected="42",
+            )
+        page1 = self.client.get("/api/runs/regressions?problem=library").json()
+        self.assertEqual((len(page1["regressions"]), page1["count"]), (16, 18))
+        self.assertNotIn("private-", str(page1))
+        page2 = self.client.get("/api/runs/regressions?problem=library&page=2").json()
+        self.assertEqual(len(page2["regressions"]), 2)
+        ids = [r["id"] for r in page2["regressions"]]
+        self.assertEqual(
+            send(self.other, "regressions/cases", problem="library", ids=ids).status_code, 404
+        )
+        self.assertEqual(
+            send(self.client, "regressions/cases", problem="other", ids=ids).status_code, 404
+        )
+        result = send(self.client, "regressions/cases", problem="library", ids=ids).json()
+        self.assertTrue(result["cases"][0]["input"].startswith("private-"))
+        with patch("runs.views.MAX_BATCH", 5):
+            self.assertEqual(
+                send(self.client, "regressions/cases", problem="library", ids=ids).status_code, 400
+            )
+        template = send(self.client, "templates", snapshot=self.snap.pk, name="test").json()
+        preview = self.client.get("/api/runs/templates").json()["templates"][0]
+        self.assertNotIn("files", preview["example"])
+        self.assertNotIn("cases", preview)
+        url = "/api/runs/templates/" + template["id"]
+        self.assertEqual(self.other.get(url).status_code, 404)
+        self.assertEqual(self.client.get(url).json()["example"]["files"], self.snap.files)
 
     def test_preparation_forces_sample_and_regression_replay(self):
         original = PROBLEMS["library"]["samples"]
@@ -336,6 +407,35 @@ class RunAPI(TestCase):
         self.assertFalse(Evidence.objects.exists())
 
 
+class ConcurrentRunAPI(TransactionTestCase):
+    @patch("runs.transport.configured", return_value=True)
+    def test_idempotence_and_queue_limits_under_race(self, _configured):
+        user = User.objects.create_user("parallel")
+        snap = snapshot(user)
+        WorkerPulse.objects.create(
+            name=services.WORKER, environments={"cpp17": {"image": "v1", "version": "15"}}
+        )
+        token = str(uuid.uuid4())
+        barrier = threading.Barrier(5)
+
+        def enqueue(ident):
+            try:
+                barrier.wait(timeout=10)
+                return services.enqueue(user, {"snapshot": snap.pk, "token": ident}).pk
+            except Error as exc:
+                self.assertEqual(exc.status, 429)
+                return None
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            self.assertEqual(len(set(pool.map(enqueue, [token] * 5))), 1)
+            self.assertEqual(Run.objects.count(), 1)
+            results = list(pool.map(enqueue, [str(uuid.uuid4()) for _ in range(5)]))
+            self.assertEqual(sum(item is not None for item in results), 2)
+        self.assertEqual(Run.objects.count(), 3)
+
+
 @unittest.skipUnless(os.getenv("CB_RUNNER_INTEGRATION") == "1", "requires authenticated local services")
 class LivePrivateTransport(TransactionTestCase):
     def setUp(self):
@@ -350,7 +450,7 @@ class LivePrivateTransport(TransactionTestCase):
         run = response.json()
         call_command("runworker", once=True)
         details = self.client.get("/api/runs/" + run["id"]).json()
-        self.assertEqual(details["state"], "finished", details)
+        self.assertEqual(details["state"], "finished", details.get("message", ""))
         return details
 
     def test_01_course_and_oversized_integer(self):
@@ -363,6 +463,18 @@ class LivePrivateTransport(TransactionTestCase):
         self.assertEqual(report["verdict"], "PASS", report)
         self.assertTrue(Evidence.objects.filter(user=self.alice, key="run:" + report["id"]).exists())
         self.assertEqual(self.other.get("/api/runs/" + report["id"]).status_code, 404)
+
+    def test_07_full_scale_transport(self):
+        from runner.tests.scale import SOLUTION, sample
+
+        source = snapshot(self.alice, source=SOLUTION)
+        report = self.execute(source, mode="performance", cases=[sample()], timeMs=5000)
+        self.assertEqual(report["verdict"], "PASS", report["message"])
+        case = report["result"]["cases"][0]
+        self.assertFalse(case["truncated"])
+        self.assertEqual(len(case["stdout"]), 3_400_000)
+        self.assertEqual(case["stdout"].count("\n"), 200000)
+        self.assertFalse(Evidence.objects.exists())
 
     def test_02_prepare_and_file_scope(self):
         main = '#include "common.hpp"\n#include<iostream>\nint main(){std::cout << constant;}'

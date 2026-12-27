@@ -120,6 +120,16 @@ npm run e2e -- tutor.spec.ts
 | [场景](../tutor/tests/test_scenarios.py) 与 [差异应用](../tutor/tests/test_patches.py) | 原稿正确、缺代码、缺题面、算法过慢、普通文本建议、多文件精准替换、重叠拒绝、测试副本、过期冲突、恢复 |
 | [前端流解析](../web/src/tutor/stream.test.ts) 与 [浏览器](../web/tests/tutor.spec.ts) | 中文拆包、中断、跨回复防混入、材料预览、分步阅读、采纳和撤销、记忆和管理设置 |
 
+## 浏览器验收记录
+
+2026 年 12 月 28 日，Windows Edge 上运行 9 个 Playwright 场景。真实 Web 构建连接临时 Django 数据库和本机测试服务，响应内容由测试用的协议替身产生。下面的截图用于核对界面、授权与交互，不代表真实模型教学质量。
+
+- [五步讲题、样例与行号回链](screenshots/teacher-five-steps.png) 和 [只改一处的修正版预览](screenshots/teacher-patch-preview.png) 均使用测试账号自己的快照。
+- [长期记忆页](screenshots/teacher-memory.png) 展示测试中手动输入并明确保存的偏好。[服务商、模型与授权配置](screenshots/teacher-setup.png) 展示临时引用名和无实际网络访问的测试地址。
+- 回归场景还覆盖切换协议、暂不使用记忆、撤回上下文、拦截模型图片及链接、停止与中断后续讲、禁用授权、剩余用量、关闭面板保留草稿、双页面版本冲突，以及个人档案下载与合并。
+
+并行测试不希望改动现有构建时，在 ¤web¤ 目录运行 ¤npm run build -- --outDir .cache/tutor-build¤，为测试进程设置 ¤CB_TUTOR_ISOLATED_BUILD=1¤，再运行 ¤npm run e2e -- tutor.spec.ts --output .cache/tutor-review¤。只在需要更新以上证据图时额外设置 ¤CB_TUTOR_SCREENSHOTS=1¤。这两个开关仅由测试脚本读取。
+
 ## 接入真实服务后的复核
 
 先用管理员“测试连接”，再用“验证五步讲题”。后者只发送代码中的固定原创样例，核对五个标题、两种复杂度、单日和跨入左端的反例、只修改正确位置及给定题号。接口成功并不证明教学内容正确。

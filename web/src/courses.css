@@ -1,20 +1,269 @@
-.course-search{display:flex;align-items:center;gap:24px;flex-wrap:wrap;margin-bottom:22px}.course-search .query{flex:1;min-width:min(320px,100%)}.course-search .query input[type="search"]{padding:12px 0;font-size:14px}
-.catalog-layout{display:grid;grid-template-columns:214px minmax(0,1fr);gap:21px;align-items:start}.chapter-list.card{display:flex;flex-direction:column;gap:4px;padding:10px;position:sticky;top:calc(var(--bar) + 18px)}
-.chapter-list button{display:flex;justify-content:space-between;padding:11px 13px;background:none;border:none;font-size:14px;color:var(--muted)}
-.chapter-list button.active{background:var(--tint);color:var(--accent);font-weight:640}.chapter-list small{font-family:var(--mono)}
-.chapter.card{padding:0;overflow:hidden}.chapter>.between{padding:20px 24px 16px}.chapter h2{font-size:17px}
-.course-row{white-space:normal;display:flex;gap:15px;justify-content:flex-start;padding:17px 24px;text-align:left;border:none;border-top:1px solid var(--line);border-radius:0;width:100%;font-size:15px}.course-row small.muted{line-height:1.65;display:block;margin-top:4px;font-weight:400}.course-row .small{white-space:nowrap}.course-row strong{font-weight:630}
-.lesson-page{max-width:1200px;padding-top:19px}.read-bar{margin-bottom:13px}.reader.card{padding:32px clamp(24px,3.9vw,54px)}
-.read-aside{position:sticky;top:calc(var(--bar) + 20px)}.read-aside p{line-height:1.8}.read-aside h2{font-size:17px}
-.lesson-body{font-size:15px;gap:19px;line-height:1.85}.lesson-body header h1{font-size:31px;margin:0 0 11px;letter-spacing:-.8px}.lesson-body h2{margin-top:10px;font-size:21px}
-.lesson-body h3{margin-top:6px;font-size:17px}.predict,.trace,.question,.prefix-demo,.pitfall{border-radius:12px;padding:18px 20px;border:1px solid var(--border);font-size:14px}
-.predict{background:var(--tint);border-color:transparent;gap:11px}.predict textarea{min-height:66px}
-.pitfall{background:var(--amber-bg);border-color:transparent}.pitfall>strong{color:var(--warn)}
-.reason-step{display:flex;gap:14px}.reason-step>span{display:grid;place-items:center;width:27px;height:27px;flex-shrink:0;border-radius:9px;color:var(--accent);background:var(--tint);font-family:var(--mono);font-weight:600;font-size:13px}
-.prefix-line{display:grid;grid-template-columns:75px repeat(5,1fr);gap:7px;align-items:center;text-align:center}
-.prefix-line>div{font:600 15px var(--mono);padding:11px 2px;border-radius:8px;background:var(--surface)}
-.prefix-line>div.inside{background:var(--tint);color:var(--accent)}.prefix-line>div.edge{background:var(--solid);color:white}
-.prefix-demo em{color:var(--accent);font:650 15px var(--mono)}.trace td{font-size:13px;min-width:72px}.trace tr.highlight{background:var(--tint);color:var(--accent)}
-.question{gap:11px}.question>button{white-space:normal;text-align:left;justify-content:flex-start;gap:12px;padding:11px 14px;font-size:14px}.question>button>span{font-family:var(--mono);font-weight:650;color:var(--muted)}
-.lesson-body.mini{font-size:14px;gap:14px}.lesson-body.mini header h1{font-size:21px}.lesson-body.mini h2{font-size:17px}
-@media(max-width:800px){.catalog-layout{grid-template-columns:1fr;gap:12px}.chapter-list.card{position:static;flex-direction:row;overflow:auto}.chapter-list small{display:none}.course-search{gap:10px}.course-row{padding:14px;gap:11px}.course-row .small,.course-row .tile-symbol{display:none}.reader.card{padding:20px 15px}.lesson-body{font-size:14px;gap:16px}.lesson-body header h1{font-size:24px}.predict,.trace,.question,.prefix-demo,.pitfall{padding:13px}.read-aside{position:static}.prefix-line{grid-template-columns:54px repeat(5,1fr);gap:4px}}
+.course-search {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+.course-search .query {
+  flex: 1;
+  min-width: min(320px, 100%);
+}
+.course-search .query input[type='search'] {
+  padding: 12px 0;
+  font-size: 14px;
+}
+.catalog-layout {
+  display: grid;
+  grid-template-columns: 214px minmax(0, 1fr);
+  gap: 21px;
+  align-items: start;
+}
+.chapter-list.card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  position: sticky;
+  top: calc(var(--bar) + 18px);
+}
+.chapter-list button {
+  display: flex;
+  justify-content: space-between;
+  padding: 11px 13px;
+  background: none;
+  border: none;
+  font-size: 14px;
+  color: var(--muted);
+}
+.chapter-list button.active {
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 640;
+}
+.chapter-list small {
+  font-family: var(--mono);
+}
+.chapter.card {
+  padding: 0;
+  overflow: hidden;
+}
+.chapter > .between {
+  padding: 20px 24px 16px;
+}
+.chapter h2 {
+  font-size: 17px;
+}
+.course-row {
+  white-space: normal;
+  display: flex;
+  gap: 15px;
+  justify-content: flex-start;
+  padding: 17px 24px;
+  text-align: left;
+  border: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  width: 100%;
+  font-size: 15px;
+}
+.course-row small.muted {
+  line-height: 1.65;
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+}
+.course-row .small {
+  white-space: nowrap;
+}
+.course-row strong {
+  font-weight: 630;
+}
+.lesson-page {
+  max-width: 1200px;
+  padding-top: 19px;
+}
+.read-bar {
+  margin-bottom: 13px;
+}
+.reader.card {
+  padding: 32px clamp(24px, 3.9vw, 54px);
+}
+.read-aside {
+  position: sticky;
+  top: calc(var(--bar) + 20px);
+}
+.read-aside p {
+  line-height: 1.8;
+}
+.read-aside h2 {
+  font-size: 17px;
+}
+.lesson-body {
+  font-size: 15px;
+  gap: 19px;
+  line-height: 1.85;
+}
+.lesson-body header h1 {
+  font-size: 31px;
+  margin: 0 0 11px;
+  letter-spacing: -0.8px;
+}
+.lesson-body h2 {
+  margin-top: 10px;
+  font-size: 21px;
+}
+.lesson-body h3 {
+  margin-top: 6px;
+  font-size: 17px;
+}
+.predict,
+.trace,
+.question,
+.prefix-demo,
+.pitfall {
+  border-radius: 12px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  font-size: 14px;
+}
+.predict {
+  background: var(--tint);
+  border-color: transparent;
+  gap: 11px;
+}
+.predict textarea {
+  min-height: 66px;
+}
+.pitfall {
+  background: var(--amber-bg);
+  border-color: transparent;
+}
+.pitfall > strong {
+  color: var(--warn);
+}
+.reason-step {
+  display: flex;
+  gap: 14px;
+}
+.reason-step > span {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  color: var(--accent);
+  background: var(--tint);
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 13px;
+}
+.prefix-line {
+  display: grid;
+  grid-template-columns: 75px repeat(5, 1fr);
+  gap: 7px;
+  align-items: center;
+  text-align: center;
+}
+.prefix-line > div {
+  font: 600 15px var(--mono);
+  padding: 11px 2px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+.prefix-line > div.inside {
+  background: var(--tint);
+  color: var(--accent);
+}
+.prefix-line > div.edge {
+  background: var(--solid);
+  color: white;
+}
+.prefix-demo em {
+  color: var(--accent);
+  font: 650 15px var(--mono);
+}
+.trace td {
+  font-size: 13px;
+  min-width: 72px;
+}
+.trace tr.highlight {
+  background: var(--tint);
+  color: var(--accent);
+}
+.question {
+  gap: 11px;
+}
+.question > button {
+  white-space: normal;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 11px 14px;
+  font-size: 14px;
+}
+.question > button > span {
+  font-family: var(--mono);
+  font-weight: 650;
+  color: var(--muted);
+}
+.lesson-body.mini {
+  font-size: 14px;
+  gap: 14px;
+}
+.lesson-body.mini header h1 {
+  font-size: 21px;
+}
+.lesson-body.mini h2 {
+  font-size: 17px;
+}
+@media (max-width: 800px) {
+  .catalog-layout {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .chapter-list.card {
+    position: static;
+    flex-direction: row;
+    overflow: auto;
+  }
+  .chapter-list small {
+    display: none;
+  }
+  .course-search {
+    gap: 10px;
+  }
+  .course-row {
+    padding: 14px;
+    gap: 11px;
+  }
+  .course-row .small,
+  .course-row .tile-symbol {
+    display: none;
+  }
+  .reader.card {
+    padding: 20px 15px;
+  }
+  .lesson-body {
+    font-size: 14px;
+    gap: 16px;
+  }
+  .lesson-body header h1 {
+    font-size: 24px;
+  }
+  .predict,
+  .trace,
+  .question,
+  .prefix-demo,
+  .pitfall {
+    padding: 13px;
+  }
+  .read-aside {
+    position: static;
+  }
+  .prefix-line {
+    grid-template-columns: 54px repeat(5, 1fr);
+    gap: 4px;
+  }
+}

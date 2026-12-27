@@ -73,7 +73,7 @@ TABLES = {
     ),
     "evidence": (Evidence, "key kind ref version attempt_id snapshot_id detail"),
     "rewards": (Reward, "event rule rule_version ref amount attempt_id valid"),
-    "plans": (Plan, "ref kind pinned postponed_until done reason"),
+    "plans": (Plan, "ref kind intent pinned postponed_until done reason"),
     "notebook": (
         Notebook,
         "category title body problem_id lesson snapshot_id template_id language updated_at version",
@@ -145,6 +145,8 @@ def _check_relations(data):
         columns = set(_keys(table))
         ids[table] = set()
         for record in records:
+            if table == "plans" and isinstance(record, dict):
+                record.setdefault("intent", "")
             _check(isinstance(record, dict) and set(record) == columns)
             key = check_int(record["id"])
             _check(key not in ids[table])
@@ -363,6 +365,37 @@ def _check_image(item):
     return raw
 
 
+def _pair_rows(source_keys, existing_keys):
+    """Resolve ties inside immutable identity groups before any rows are inserted.
+
+    Several timeline actions can share a clock tick. Prefer surviving IDs only
+    within the same owned group, then pair by original insertion order after a
+    restore renumbered the rows. Each existing record can match at most once.
+    """
+    incoming = defaultdict(list)
+    existing = defaultdict(list)
+    for pk, key in source_keys:
+        incoming[key].append(pk)
+    for pk, key in existing_keys:
+        if key in incoming:
+            existing[key].append(pk)
+    pairs = {}
+    for key, ids in incoming.items():
+        local = existing[key]
+        direct = set(ids).intersection(local)
+        remaining = iter(pk for pk in local if pk not in direct)
+        for pk in ids:
+            pairs[pk] = pk if pk in direct else next(remaining, None)
+    return pairs
+
+
+def _event_key(contest, problem, created, kind):
+    # A void is a state of an earlier verdict. The minute and result can also be
+    # corrected, so none of these three editable fields identify a new submission.
+    action = "verdict" if kind in ("verdict", "voided") else kind
+    return contest, problem, created, action
+
+
 class Merge:
     """One merge path for the rollback-only preview and the final transaction.
 
@@ -503,16 +536,39 @@ class Merge:
             values["rules"] = contests.clean_rules(item["rules"], item["mode"])
             current = Contest.objects.filter(user=self.user, created_at=values["created_at"]).first()
             self.save("contests", item, values, current)
-        for item in self.data["events"]:
+        events = self.data["events"]
+        local = ContestEvent.objects.filter(user=self.user, contest__user=self.user)
+        matches = _pair_rows(
+            (
+                (
+                    item["id"],
+                    _event_key(
+                        self.local["contests"][item["contest_id"]].pk,
+                        item["problem_id"],
+                        _datetime(item["created_at"]),
+                        item["kind"],
+                    ),
+                )
+                for item in events
+            ),
+            (
+                (pk, _event_key(contest, problem, created, kind))
+                for pk, contest, problem, created, kind in local.order_by("pk")
+                .values_list("id", "contest_id", "problem_id", "created_at", "kind")
+                .iterator()
+            ),
+        )
+        for item in events:
             values = self.fields("events", item)
-            current = ContestEvent.objects.filter(
-                user=self.user,
-                contest_id=values["contest_id"],
-                created_at=values["created_at"],
-                kind=values["kind"],
-                problem_id=values["problem_id"],
-            ).first()
-            self.save("events", item, values, current)
+            pk = matches[item["id"]]
+            current = local.get(pk=pk) if pk else None
+            self.save(
+                "events",
+                item,
+                values,
+                current,
+                description=f"{item['problem_id']} 的比赛记录已更正，保留站内结果与撤回状态。",
+            )
 
     def attempts(self):
         for item in self.data["attempts"]:
@@ -664,14 +720,17 @@ class Merge:
 
     def notes(self):
         links = []
+        # Category, title, body and associations are all editable fields.
+        owned = Notebook.objects.filter(user=self.user)
+        matches = _pair_rows(
+            ((item["id"], _datetime(item["created_at"])) for item in self.data["notebook"]),
+            owned.order_by("pk").values_list("id", "created_at").iterator(),
+        )
         for item in self.data["notebook"]:
             values = self.fields("notebook", item, defer=("template_id",))
             choice(values["category"], personal.CATEGORIES)
-            current = Notebook.objects.filter(
-                user=self.user,
-                created_at=values["created_at"],
-                category=values["category"],
-            ).first()
+            pk = matches[item["id"]]
+            current = owned.get(pk=pk) if pk else None
             note = self.save(
                 "notebook",
                 item,
@@ -684,7 +743,9 @@ class Merge:
                 links.append((note, item["template_id"]))
         for note, key in links:
             template = self.local["notebook"][key]
-            _check(template.category in ("template", "snippet"))
+            if template.category not in ("template", "snippet"):
+                self.mark("notebook", "conflicts", "原模板已更改类型，保留笔记正文，不恢复旧模板关联。")
+                continue
             note.template = template
             note.save(update_fields=["template"])
 

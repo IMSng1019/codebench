@@ -20,7 +20,7 @@ class Ranges:
 
 
 def integer_list(data, limit=400002):
-    parts = data.split()
+    parts = data.split(None, limit)
     if len(parts) > limit or any(not re.fullmatch(r"-?[0-9]{1,20}", value) for value in parts):
         return None
     return list(map(int, parts))
@@ -102,7 +102,11 @@ def candidates(data, kind, divergent=0):
             for reduced in _simplify(values):
                 yield f"{len(values)}\n" + " ".join(map(str, reduced)) + "\n"
     elif kind in ("groups", "lines"):
-        rows = data.splitlines()
+        rows = data.replace("\r\n", "\n").replace("\r", "\n").split("\n", 200002)
+        if len(rows) > 200002:
+            return
+        if rows and not rows[-1]:
+            rows.pop()
         counted = kind == "groups"
         if counted:
             if not rows or rows[0].strip() != str(len(rows) - 1):

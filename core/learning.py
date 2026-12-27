@@ -1,7 +1,7 @@
 """Evidence, attempt lifetimes, review scheduling and auditable rewards."""
 
 from collections import defaultdict
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.db import transaction
 from django.utils import timezone
@@ -98,37 +98,72 @@ def _limits(user):
     return profile, profile.intervals or roadmap.DEFAULT_INTERVALS
 
 
-def _reconcile(user, ref):
-    """Recalculate entitlements for a corrected problem, preserving audit rows and original values."""
-    _, intervals = _limits(user)
-    rows = Attempt.objects.filter(user=user, problem_id=ref, finished_at__isnull=False).order_by(
-        "finished_at", "pk"
+def _project_records(user, rows):
+    """Freeze prior exposure at the verified version, never at a later debrief."""
+    exposures = dict(
+        Evidence.objects.filter(user=user, kind="exposure").values_list("ref", "created_at")
     )
-    first = None
-    assisted = False
-    due = None
-    stage = 0
-    valid = []
+    terms = dict(
+        Evidence.objects.filter(user=user, kind="review_terms").values_list("attempt_id", "detail")
+    )
+    diagnoses = {
+        attempt: info
+        for attempt, info in Evidence.objects.filter(user=user, kind="diagnostic").values_list(
+            "attempt_id", "detail"
+        )
+        if info.get("correct")
+    }
+    seen = set()
+    helped = set()
+    out = []
     for row in rows:
-        day = _day(row.finished_at)
+        if not row.finished_at:
+            continue
+        key = row.problem_id
+        grade_time = row.verified_at or row.finished_at
         if (
-            row.help_level >= 2
-            or Evidence.objects.filter(
-                user=user, kind="exposure", ref=ref, created_at__lt=row.finished_at
-            ).exists()
+            exposures.get(key)
+            and exposures[key] <= grade_time
+            or row.help_level >= 2
+            or row.self_rating == "hint"
         ):
-            assisted = True
-        if row.verified_at and row.status == "independent":
-            if not first and not assisted and due is None:
-                first = award(user, "independent", ref, ref, row)
-                valid.append(first.pk)
-            if due and day >= due and row.mode == "independent":
-                valid.append(award(user, "recall", f"{ref}:{due.isoformat()}", ref, row).pk)
-                stage = min(stage + 1, len(intervals) - 1)
-        if row.status in roadmap.PASS or row.self_rating == "forgot":
-            if row.status != "independent":
-                stage = max(stage - 1, 0)
-            due = day + timedelta(days=intervals[stage])
+            helped.add(key)
+        entry = _dict(row)
+        policy = terms.get(row.pk, {})
+        date_limit = policy.get("not_before")
+        entry.update(
+            novel=key not in seen and key not in helped and not row.revisited,
+            prior_help=key in helped,
+            diagnosed=diagnoses.get(row.pk, {}).get("cause") == row.cause,
+            intervals=policy.get("intervals"),
+            not_before=date.fromisoformat(date_limit) if date_limit else None,
+        )
+        out.append(entry)
+        seen.add(key)
+    return out
+
+
+def _reconcile(user, ref):
+    """Re-evaluate eligible events, keeping the original award amounts and audit IDs."""
+    _, intervals = _limits(user)
+    rows = list(
+        Attempt.objects.filter(user=user, problem_id=ref, finished_at__isnull=False).order_by(
+            "finished_at", "pk"
+        )
+    )
+    records = _project_records(user, rows)
+    _, recalls = roadmap.replay_schedule(records, intervals)
+    first = None
+    valid = []
+    for row, record in zip(rows, records, strict=True):
+        if not row.verified_at or row.status != "independent":
+            continue
+        if first is None and not record["prior_help"]:
+            first = award(user, "independent", ref, ref, row)
+            valid.append(first.pk)
+        if row.pk in recalls:
+            key = f"{ref}:{recalls[row.pk].isoformat()}"
+            valid.append(award(user, "recall", key, ref, row).pk)
     Reward.objects.filter(user=user, ref=ref, rule__in=["independent", "recall"], valid=True).exclude(
         pk__in=valid
     ).update(valid=False)
@@ -460,8 +495,32 @@ def finish(request):
     row.status = _finish_status(row, data.get("status") if not correction else row.status)
     row.finished_at = row.finished_at or now
     row.save()
-    if row.status in roadmap.PASS or row.external == "AC":
-        Plan.objects.filter(user=user, ref=row.problem_id, kind="problem").update(done=True)
+    tasks = Plan.objects.filter(user=user, ref=row.problem_id, kind="problem")
+    plan = tasks.first()
+    if not correction:
+        _, intervals = _limits(user)
+        before = plan.postponed_until if plan and not plan.done else None
+        Evidence.objects.get_or_create(
+            user=user,
+            key=f"review-policy:{row.created_at.isoformat()}:{row.problem_id}"[:190],
+            defaults={
+                "kind": "review_terms",
+                "ref": row.problem_id,
+                "attempt": row,
+                "detail": {
+                    "intervals": list(intervals),
+                    "not_before": before.isoformat() if before else None,
+                },
+            },
+        )
+    if plan:
+        after = Attempt.objects.filter(
+            user=user, problem_id=row.problem_id, finished_at__gte=plan.created_at
+        )
+        completed = (
+            after.filter(status__in=roadmap.PASS).exists() or after.filter(external="AC").exists()
+        )
+        tasks.update(done=completed)
     _reconcile(user, row.problem_id)
     if not correction and row.status not in ("paused", "skipped", "interrupted"):
         for skill in row.skill_ids:
@@ -480,7 +539,8 @@ def finish(request):
 def plan(request):
     data, user = request.data, request.user
     study_allowed(user)
-    kind = choice(data.get("kind"), ("lesson", "problem"))
+    requested = choice(data.get("kind"), ("lesson", "problem", "resume", "review", "check"))
+    kind = "lesson" if requested == "lesson" else "problem"
     ref = check_string(data.get("ref"), 240)
     if kind == "lesson":
         choice(ref, LESSONS)
@@ -495,6 +555,10 @@ def plan(request):
         Plan.objects.filter(user=user, kind=kind, ref=ref).delete()
         return {"ok": True}
     item, _ = Plan.objects.get_or_create(user=user, kind=kind, ref=ref)
+    if requested in ("review", "check") and ref not in PROBLEMS:
+        raise Error("独立训练需要站内练习。")
+    if action in ("pin", "defer"):
+        item.intent = requested
     if action == "defer":
         item.postponed_until = timezone.localdate() + timedelta(
             days=check_int(data.get("days", 1), 1, 366)
@@ -539,6 +603,7 @@ def _growth(user, records, graph, today):
             "id": r.pk,
             "rule": r.rule,
             "reason": REWARDS[r.rule][1],
+            "run": r.event.split(":")[-1] if r.rule == "regression" else None,
             "points": r.amount,
             "ref": r.ref,
             "date": r.created_at,
@@ -555,17 +620,19 @@ def _growth(user, records, graph, today):
     for record in records:
         ref = record["ref"]
         if record["status"] == "independent" and record["verified"]:
-            if PROBLEMS.get(ref, {}).get("independent"):
+            if roadmap.novel_transfer(record):
                 for skill in record["skills"]:
                     transfers[skill][ref] = record["id"]
             if record["date"] >= week_start:
-                if ref not in first:
+                if ref not in first and not record["prior_help"]:
                     week["first"].append(record["id"])
-                elif first[ref] < record["date"] and record["mode"] == "independent":
+                elif ref in first and first[ref] < record["date"] and record["mode"] == "independent":
                     week["recall"].append(record["id"])
             first.setdefault(ref, record["date"])
-        elif record["status"] == "assisted" and record["date"] >= week_start:
-            week["assisted"].append(record["id"])
+        elif record["status"] == "assisted":
+            first.setdefault(ref, record["date"])
+            if record["date"] >= week_start:
+                week["assisted"].append(record["id"])
     trophies = []
     for rule, name, condition in (
         ("regression", "反例猎手", "保留合法反例，让旧版失败、修正版通过回归。"),
@@ -578,6 +645,7 @@ def _growth(user, records, graph, today):
                 "condition": condition,
                 "earned": bool(matches),
                 "ref": matches[-1]["ref"] if matches else "",
+                "run": matches[-1]["run"] if matches else None,
                 "attempts": [m["attempt"] for m in matches if m["attempt"]],
             }
         )
@@ -606,7 +674,7 @@ def _learning_state(user, minutes=None, skip=()):
     profile, intervals = _limits(user)
     plans = list(Plan.objects.filter(user=user, done=False).order_by("created_at"))
     rows = list(Attempt.objects.filter(user=user).order_by("finished_at", "id"))
-    records = [_dict(r) for r in rows if r.finished_at]
+    records = _project_records(user, rows)
     opened = [r for r in rows if not r.finished_at]
     seen = {r.problem_id for r in rows} | set(
         Evidence.objects.filter(user=user, kind="exposure").values_list("ref", flat=True)
@@ -658,6 +726,8 @@ def _learning_state(user, minutes=None, skip=()):
             item["title"] = problems[item["ref"]]
     return {
         "tasks": tasks,
+        "lastRef": profile.last_ref,
+        "lastKind": profile.last_kind,
         "skills": graph,
         "reviews": list(dates.values()),
         "growth": _growth(user, records, graph, today),
@@ -665,6 +735,7 @@ def _learning_state(user, minutes=None, skip=()):
             {
                 "id": p.pk,
                 "kind": p.kind,
+                "intent": p.intent or p.kind,
                 "ref": p.ref,
                 "pinned": p.pinned,
                 "until": p.postponed_until,
@@ -681,6 +752,7 @@ def _learning_state(user, minutes=None, skip=()):
         "today": today,
         "seen": sorted(seen),
         "privateNames": problems,
+        "problemNames": {key: value["title"] for key, value in PROBLEMS.items()},
     }
 
 
