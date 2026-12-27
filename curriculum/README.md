@@ -1,0 +1,33 @@
+# CodeBench 的本地教材
+
+`from curriculum import LESSONS, PROBLEMS, EXTERNAL, validate`
+
+这是随发行包一起更新的只读资料。导入模块不写数据库、不访问网络。教材作者给每课及每题分配唯一永久 ID。更新正文提高 version，改名沿用 ID，题意或能力根本变化则新建 ID。用户进度按 ID 关联，推荐逻辑由学习服务单独维护。不要把这里的字典直接当成公开接口响应，更不要在请求中原地修改它们。
+
+## 接口
+
+LESSONS 与 PROBLEMS 分别是 `dict[str, Lesson]`、`dict[str, Problem]`。EXTERNAL 是 `list[External]`。值均可直接进行 JSON 序列化。validate() 返回错误列表，校验通过为空。除下列特别标出的字段，其余值均为字符串。
+
+| 对象 | 字段 |
+|---|---|
+| Lesson | id, title, chapter, version: int, minutes: int, skills: string[], prerequisites: string[], source, scope, keywords: string[], prediction, predictionAnswer, steps: string[], proof, complexity, pitfall, trace: Trace, quiz: Quiz, guided, variants: string[], tools: string[], offline, reading: Link[] |
+| Trace | columns: string[], rows: string[][] |
+| Quiz | question, options: string[], answer: int, explanation |
+| Link | title, url |
+| Problem | id, title, lesson, version: int, minutes: int, source, skills: string[], prerequisites: string[], scope, kind: "code" / "quiz", independent: bool, statement, input, output, constraints, samples: Case[], tests: Case[], hints: string[3], solution: string[], mistake, review, code, quiz: Quiz / null |
+| Case | name, input, expected, explanation |
+| External | id, title, platform: "luogu" / "cf", url, skills: string[], difficulty, difficultySource, reason, minutes: int |
+
+每个技能有一节主课，技能 ID 等于课程 ID。prerequisites 为必要先修课程 ID，直接缺项可点击补课。需求中的关联题可以有多项 skills，练习结果只更新实际解法涉及的能力。课程 guided 是引导题 ID，variants 是独立题 ID 列表，练习的 lesson 可反查主课。tools 是工具或操作入口名称，offline 是关掉工具后的替代办法。reading 只提供可选的站外阅读。
+
+## 分步展示
+
+1. 先问 prediction，学生手算后再展开 predictionAnswer。状态表按 rows 的前缀逐步揭示。steps 为讲解段落，配套证明、代价和易错点。关键字用于症状、术语和代码片段检索。
+2. 课内 quiz 为理解检查，选项的 answer 从 0 编号，正确项和 explanation 留在服务端，作答后按需返回。非编程题 kind 为 quiz，同样过滤答案。此时 statement 给背景，quiz.question 给问句，输入输出与代码字段为空。
+3. 编程课的可运行例程来自 PROBLEMS[lesson.guided].code。仅在手动打开示例时交给教学副本。题面给出 samples，tests 是服务器自测数据。两者都带输入、含换行的预期输出、组名和观察说明。未运行不能推断通过。
+4. 独立检测期间只展示必要题面和样例，不下发技能、出处提示、旧解、测试答案或帮助内容。在确认转为练习后依次开放 hints 中的观察、性质、伪代码或推演。solution、mistake、review 和完整 code 在复盘或明确请求参考解时开放。看完参考解的记录与独立完成分开。
+5. EXTERNAL 与站内题始终分开，id 采用 P8218、474/B 等原站编号。只能从给定原题链接单独导航，不附带站内资料或访问第三方判题。
+
+## 内容维护
+
+课程文件由独立的 unit 组成。每个单元显式给出导入问题、解法、反例、状态表、理解检查和至少两份不同情境的练习。帮助函数只组织字段、补齐代码外壳和格式化样例，不根据章序生成课程。校验与参考解测试见 [覆盖报告](../docs/COURSE_COVERAGE.md)。

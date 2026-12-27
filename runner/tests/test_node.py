@@ -1,0 +1,247 @@
+"""Real Linux sandbox checks. Explicit opt-in only, never substitute a local process."""
+
+import os
+import threading
+import time
+import unittest
+
+from runner.execution import Execution
+from runner.lesson import WRONG, lessons
+from runner.manager import read_registry
+from runner.protocol import Cancelled, program
+from runner.sandbox import LABEL, BuildCache, Lifetime, Sandbox, docker, inspect_engine
+
+
+def cpp(code, role="main", extra=None, language="cpp17"):
+    name = role + (".py" if language == "python3" else ".cpp")
+    files = {name: code, **(extra or {})}
+    return program(
+        {"id": role, "role": role, "entry": name, "language": language, "sources": list(files)}, files
+    )
+
+
+def job(code, data="", answer=None, **options):
+    return {
+        "mode": "cases",
+        "programs": {"main": cpp(code)},
+        "cases": [{"input": data, "expected": answer}],
+        **options,
+    }
+
+
+def lesson(which):
+    current = lessons()[which]
+    options = {**current["options"]}
+    options.pop("format", None)
+    return {
+        **options,
+        "cases": [] if options["mode"] == "stress" else current["cases"],
+        "programs": {t["role"]: program(t, current["files"]) for t in current["targets"]},
+    }
+
+
+@unittest.skipUnless(
+    os.environ.get("CB_SANDBOX_TESTS") == "1", "requires dedicated, hardened Linux Docker VM"
+)
+class SandboxIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        inspect_engine()
+        cls.registry = read_registry()["active"]
+        cls.cache = BuildCache()
+
+    def execute(self, body, cancel=None, progress=None):
+        executor = Sandbox("integration", self.registry, Lifetime(150, cancel), self.cache)
+        result = Execution(executor, body, progress).execute()
+        return result
+
+    def test_01_limits_and_failure_codes(self):
+        tests = [
+            ("CE", "int main(){not_a_valid_name();}"),
+            ("RE", "int main(){return 42;}"),
+            ("TLE", 'int main(){for(;;){asm volatile("");}}'),
+            ("OLE", '#include <cstdio>\nint main(){for(;;)puts("abcdefghijklmnopqrstuvwxyz");}'),
+            (
+                "MLE",
+                "#include <cstring>\nint main(){volatile char *a=new char[512u<<20];for(int i=0;i<512<<20;i+=4096)a[i]=1;}",
+            ),
+        ]
+        for expected, source in tests:
+            with self.subTest(verdict=expected):
+                report = self.execute(job(source, answer="", timeMs=1500 if expected == "MLE" else 500))
+                self.assertEqual(report["verdict"], expected, str(report)[:1200])
+
+    def test_02_uses_fresh_offline_containers(self):
+        body = job(
+            r"""
+#include <iostream>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <sys/statvfs.h>
+#include <fcntl.h>
+#include <fstream>
+int main(){
+    struct statvfs st{};
+    if(geteuid()==0 || statvfs("/", &st) || !(st.f_flag & ST_RDONLY))return 1;
+    if(socket(AF_INET, SOCK_STREAM, 0)>=0 || socket(AF_UNIX, SOCK_STREAM,0)>=0)return 2;
+    if(access("/var/run/docker.sock",F_OK)==0 || access("./main.cpp",F_OK)==0)return 3;
+    if(access("./answer",F_OK)==0 || access("./seen",F_OK)==0)return 4;
+    std::ofstream("./seen") << 1;
+    std::cerr<<"separate";
+    std::cout<<"offline";
+}
+""",
+            answer="offline",
+        )
+        body["cases"] *= 2
+        body["cases"].append({"input": ""})
+        report = self.execute(body)
+        self.assertEqual(report["verdict"], "NO_EXPECTED", report)
+        self.assertEqual(report["passed"], 2)
+        self.assertEqual(report["cases"][0]["stderr"], "separate")
+        self.assertGreater(report["cases"][0]["memoryKiB"], 0)
+
+    def test_03_exhaustive_cooling(self):
+        body = lesson("single")
+        report = self.execute(body)
+        self.assertEqual(report["cases"][0]["stdout"].strip(), "19956 4647", report)
+        src = body["programs"]["main"]["files"]["main.cpp"]
+        body["programs"]["main"]["files"]["main.cpp"] = src.replace("s[l - 1]", "s[l]")
+        report = self.execute(body)
+        self.assertEqual(report["verdict"], "PASS", report)
+        self.assertEqual(report["cases"][0]["stdout"].strip(), "19956 0")
+
+    def test_04_first_difference_shrink_and_replay(self):
+        body = lesson("multi")
+        result = self.execute(body)
+        self.assertEqual(result["verdict"], "WA", result)
+        self.assertEqual(result["done"], 1)
+        ce = result["counterexample"]
+        self.assertEqual(ce["seed"], 1)
+        shrunk = self.execute(
+            {
+                "mode": "shrink",
+                "cases": [{"input": ce["input"]}],
+                "failure": ce["verdict"],
+                "format": "ranges",
+                "programs": {k: v for k, v in body["programs"].items() if k != "generator"},
+            }
+        )
+        self.assertEqual(shrunk["verdict"], "WA", shrunk)
+        reduced = shrunk["counterexample"]
+        self.assertLess(len(reduced["input"]), len(ce["input"]))
+        fixed = cpp(WRONG.replace("s[l - 1]", "s[l]"))
+        rerun = self.execute(
+            {
+                "mode": "replay",
+                "programs": {"other": body["programs"]["main"], "main": fixed},
+                "cases": [
+                    {"input": e["input"], "expected": e["slow"]["stdout"]} for e in (ce, reduced)
+                ],
+            }
+        )
+        self.assertEqual(rerun["verdict"], "PASS", rerun)
+        self.assertTrue(all(r["other"]["verdict"] == "WA" for r in rerun["cases"]))
+        body["programs"]["main"] = fixed
+        body.update(seed=2, rounds=2)
+        result = self.execute(body)
+        self.assertEqual(result["verdict"], "MATCH", result)
+
+    def test_05_checker_and_interactive(self):
+        for which in ("checker", "interactive", "function"):
+            with self.subTest(lab=which):
+                item = self.execute(lesson(which))
+                self.assertEqual(item["verdict"], "PASS", item)
+        body = lesson("interactive")
+        body["queries"] = 1
+        self.assertEqual(self.execute(body)["verdict"], "QUERY_LIMIT")
+        body["programs"]["main"] = cpp(
+            '#include <iostream>\nint main(){std::cin.tie(nullptr);std::cout<<"? 1";int x;std::cin>>x;}'
+        )
+        body["timeMs"] = 300
+        self.assertEqual(self.execute(body)["verdict"], "BLOCKED")
+
+    def test_06_dependency_cache_and_tool_failure(self):
+        source = '#include "n.hpp"\n#include<iostream>\nint main(){std::cout<<N;}'
+        body = job(source, answer="42")
+        body["programs"]["main"] = cpp(source, extra={"n.hpp": "#define N 42"})
+        self.assertEqual(self.execute(body)["verdict"], "PASS")
+        self.assertTrue(self.execute(body)["compiled"][0]["cacheHit"])
+        body["programs"]["main"]["files"]["n.hpp"] = "#define N 41"
+        result = self.execute(body)
+        self.assertFalse(result["compiled"][0]["cacheHit"])
+        self.assertEqual(result["verdict"], "WA")
+        body = lesson("multi")
+        body["timeMs"] = 200
+        body["programs"]["brute"] = cpp('int main(){for(;;){asm volatile("");}}', "brute")
+        failure = self.execute(body)
+        self.assertEqual(
+            (failure["verdict"], failure["role"], failure["tool"]["verdict"]),
+            ("TOOL_ERROR", "brute", "TLE"),
+            failure,
+        )
+        body = lesson("checker")
+        body["programs"]["checker"] = cpp("int main(){return 2;}", "checker")
+        failure = self.execute(body)
+        self.assertEqual((failure["verdict"], failure["role"]), ("TOOL_ERROR", "checker"))
+
+    def test_07_diagnostics(self):
+        body = job("#include<iostream>\nint main(){\nstd::cout << 17;\n}\n", answer="17", build="debug")
+        result = self.execute(body)
+        self.assertEqual(result["verdict"], "PASS", result)
+        self.assertTrue(result["cases"][0].get("trace"), result)
+        body = job("int main(){volatile int x=2147483647;return x+1;}", build="ubsan")
+        result = self.execute(body)
+        self.assertIn("runtime error", result["cases"][0]["stderr"], result)
+        body = job("int main(){volatile int x=3;int a[2];return a[x];}", build="asan")
+        result = self.execute(body)
+        self.assertIn("AddressSanitizer", result["cases"][0]["stderr"], result)
+
+    def test_08_properties_and_multitest(self):
+        source = '#include<iostream>\nint main(){int t,x;std::cin>>t;while(t--){std::cin>>x;std::cout<<x<<" ";}}'
+        body = job(source)
+        body.update(mode="property", property="aba", cases=[{"input": "4"}, {"input": "5"}])
+        self.assertEqual(self.execute(body)["verdict"], "PROPERTY_PASS")
+        body = job(WRONG.replace("s[l - 1]", "s[l]"), "3 2\n3 2 1\n1 2\n2 3\n")
+        body.update(mode="property", property="interval")
+        self.assertEqual(self.execute(body)["verdict"], "PROPERTY_PASS")
+        body = job('#include<iostream>\nint main(){std::cout<<"1 1 2";}', "3\n2 2 1\n")
+        body.update(mode="property", property="sorted")
+        self.assertEqual(self.execute(body)["verdict"], "PROPERTY_FAIL")
+
+    def test_09_cancel_and_cleanup(self):
+        event = threading.Event()
+
+        def cancel_running(state, done, total):
+            if state == "running" and not done:
+                threading.Timer(0.7, event.set).start()
+
+        existing = self.tasks()
+        body = job("#include<unistd.h>\nint main(){if(!fork())sleep(30);sleep(30);}", timeMs=5000)
+        with self.assertRaises(Cancelled):
+            self.execute(body, event, cancel_running)
+        time.sleep(0.3)
+        self.assertFalse(self.tasks() - existing)
+
+    def tasks(self):
+        return set(
+            docker(
+                ["container", "ls", "--all", "--filter", f"label={LABEL}", "--format", "{{.Names}}"]
+            ).splitlines()
+        )
+
+    def test_10_optional_languages(self):
+        if not all(self.registry.get(k, {}).get("enabled") for k in ("python3", "cpp20")):
+            self.skipTest("install cpp20 and python3 first")
+        body = lesson("multi")
+        body["programs"]["generator"] = cpp(
+            'print("2 1\\n0 -1\\n2 2")', "generator", language="python3"
+        )
+        body["programs"]["main"] = cpp(WRONG, language="cpp20")
+        result = self.execute(body)
+        self.assertEqual(result["verdict"], "WA", result)
+        self.assertEqual(result["counterexample"]["input"], "2 1\n0 -1\n2 2\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,4 +10,8 @@
 
 Django 初始迁移已在开发库执行。python manage.py test core.tests 通过 8 项，含真实 SQLite 文件双线程争用同一邀请码、拒绝重复与过期、CSRF、限速、密码和会话轮换、撤销与停用。Ruff 复查无报错。前端依赖覆盖修复 DOMPurify、KaTeX 间接版本，npm audit 报告 0。隔离教材首批 6 个程序通过 31/31 用例。仍需整站回归、权限专项和页面检查。
 
+## 02 · 后端纵向集成
+
+core 中加入原题规范化、题面原文和版本、私有图片、工作区 CAS、多目标、教学副本和 ZIP、证据、路线、独立检测与成长。python manage.py test core tutor runs 发现 96 项，93 通过、3 项需单独启用隔离节点。课程全量校验仍因后续课程未挂接外站索引而失败，保留断链检查。隔离节点已在 Linux Docker 虚拟机单独实测，必要时复跑，勿把节点证书纳入仓库。前端与赛训、归档、部署仍在开发。真实模型未联调。
+
 下次接手从 git status、git log 和 [任务清单](DEVELOPMENT_PLAN.md) 核对当前进展。无用户 API Key，无正式部署信息。任何未列实测的功能均不得认定为已验收。

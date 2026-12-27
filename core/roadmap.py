@@ -1,0 +1,492 @@
+"""Deterministic learning projections. No database, time, random or AI calls."""
+
+from collections import Counter, defaultdict
+from datetime import timedelta
+
+from curriculum import LESSONS, PROBLEMS
+
+GOALS = {
+    "green": "独立解决绿题",
+    "fundamentals": "夯实实现基础",
+    "contests": "ICPC 从零实战",
+    "advanced": "进阶算法",
+}
+CORE = {
+    "modeling",
+    "io",
+    "complexity",
+    "indices",
+    "functions",
+    "stl",
+    "precision",
+    "integers",
+    "initialization",
+    "simulation",
+    "enumeration",
+    "sorting",
+}
+DIMENSIONS = {
+    "method": "识别方法",
+    "explain": "解释依据",
+    "implement": "写出实现",
+    "boundary": "处理边界",
+    "transfer": "迁移应用",
+}
+CAUSES = {
+    "reading": "读题偏差",
+    "idea": "思路",
+    "proof": "证明",
+    "monotonicity": "判定不单调",
+    "right": "重复值右端点",
+    "boundary": "边界",
+    "adjacent": "相邻关系",
+    "transform": "条件转计数",
+    "complexity": "复杂度",
+    "overflow": "整数溢出",
+    "implementation": "实现失误",
+    "initialization": "多测清空",
+    "testing": "测试不足",
+    "time": "机时分配",
+    "other": "还不确定",
+}
+RESCUE = {
+    "right": (
+        "binary",
+        "重复元素的右边界",
+        "在 [1, 2, 2, 2, 5] 上手推最后一个不大于 2 的位置。写下循环结束时两侧各自满足什么。",
+        "last-le",
+    ),
+    "monotonicity": (
+        "monotonicity",
+        "构造判定函数与真假表",
+        "从左到右列出每个候选答案的真假。试着找到真、假、真交替出现的反例。",
+        "ticket-hole",
+    ),
+    "proof": ("invariants", "先证明再优化", "写下每轮循环前都成立的条件，检查结束时能否推出结论。", ""),
+    "overflow": (
+        "integers",
+        "先算范围，再选类型",
+        "把 200000 和十亿相乘。赋值前的中间表达式是否已经溢出？",
+        "supply-bill",
+    ),
+    "adjacent": (
+        "prefix",
+        "相邻变化归到哪一天",
+        "区间 [4,5] 应该计算第 3 天到第 4 天的变化吗？只留一天再试。",
+        "segments",
+    ),
+    "transform": ("counting", "把条件变成 0 和 1", "给每次满足要求的事件写 1，再手算累计次数。", ""),
+    "reading": ("modeling", "从题意提炼约束", "分别圈出输入、输出、下标和量词，再手算最小输入。", ""),
+    "complexity": (
+        "complexity",
+        "估算最坏工作量",
+        "用最大规模给两层循环计数，标出反复计算的那一项。",
+        "",
+    ),
+    "initialization": (
+        "initialization",
+        "隔离多组状态",
+        "将大小两组数据按 A、B、A 排列，两次 A 的输出是否相同？",
+        "",
+    ),
+    "testing": (
+        "counterexample",
+        "寻找区分两种写法的数据",
+        "先取最小值，再试唯一元素、全相等和恰好到达阈值。",
+        "",
+    ),
+    "time": ("icpc-2", "怎样把机时留给能推进的题", "写下剩余时间、下一步与止损条件。", ""),
+    "boundary": (
+        "indices",
+        "验证端点和空区间",
+        "画出只有一个元素的区间，标记合法下标，再逐项走一遍循环。",
+        "",
+    ),
+    "implementation": (
+        "debugging",
+        "只追踪第一次偏差",
+        "记录关键变量，在第一处与手算不一致的更新前检查下标和类型。",
+        "",
+    ),
+    "idea": (
+        "modeling",
+        "从最小暴力开始",
+        "拿掉一个约束，列出最小规模的所有候选，找出可复用的信息。",
+        "",
+    ),
+}
+
+DEFAULT_INTERVALS = (1, 3, 7, 14)
+PASS = {"independent", "assisted"}
+
+
+def goal_ids(goal):
+    if goal == "fundamentals":
+        return [s for s in LESSONS if s in CORE]
+    if goal == "contests":
+        return [s for s in LESSONS if s.startswith("icpc-")]
+    if goal == "advanced":
+        return []
+    return [s for s in LESSONS if not s.startswith("icpc-")]
+
+
+def due_dates(records, intervals, today, postponed=None):
+    """Replay graded recalls per problem. A single miss steps back, never wipes the topic."""
+    schedule = {}
+    for row in records:
+        key = row["ref"]
+        previous = schedule.get(key)
+        if row["status"] not in PASS and row["rating"] != "forgot":
+            continue
+        stage = previous["stage"] if previous else 0
+        if row["rating"] == "forgot":
+            stage = max(0, stage - 1)
+        elif row["status"] == "assisted":
+            stage = max(0, stage - 1)
+        elif previous and row["date"] >= previous["due"]:
+            stage = min(len(intervals) - 1, stage + 1)
+        elif previous and row["date"] == previous["date"]:
+            continue
+        due = row["date"] + timedelta(days=intervals[stage])
+        schedule[key] = {
+            "ref": key,
+            "attempt": row["id"],
+            "date": row["date"],
+            "due": due,
+            "stage": stage,
+            "assisted": row["status"] != "independent",
+            "skill": next(iter(row["skills"]), ""),
+        }
+    for key, item in schedule.items():
+        if (postponed or {}).get(key):
+            item["due"] = max(item["due"], postponed[key])
+        item["ready"] = item["due"] <= today
+    return dict(sorted(schedule.items(), key=lambda i: (i[1]["due"], i[0])))
+
+
+def project(records, checks, manual, visits, today, intervals=DEFAULT_INTERVALS, postponed=None):
+    dates = due_dates(records, intervals, today, postponed)
+    by_skill = defaultdict(list)
+    for row in records:
+        if row["status"] in ("paused", "interrupted", "skipped", "converted"):
+            continue
+        for key in row["skills"]:
+            by_skill[key].append(row)
+    graph = {}
+    for key, lesson in LESSONS.items():
+        rows = by_skill[key]
+        independent = [r for r in rows if r["status"] == "independent" and r["verified"]]
+        ids = {r["ref"] for r in independent}
+        explained = any("explain" in r["dimensions"] for r in independent)
+        delayed = any(
+            earlier["date"] < later["date"] and later["mode"] == "independent"
+            for earlier in rows
+            if earlier["status"] in PASS
+            for later in independent
+        )
+        transferred = any(PROBLEMS.get(r["ref"], {}).get("independent") for r in independent)
+        status = "未学"
+        if key in visits or key in checks:
+            status = "学习中"
+        if rows:
+            status = "练习中"
+        if any(r["status"] in PASS for r in rows):
+            status = "待复习"
+        if len(ids) >= 2 and explained and delayed and transferred:
+            status = "已掌握"
+        if key in manual:
+            status = manual[key]
+        dims = Counter(d for r in independent for d in r["dimensions"])
+        due = any(dates[ref]["ready"] for ref in {r["ref"] for r in rows} if ref in dates)
+        graph[key] = {
+            "status": status,
+            "manual": key in manual,
+            "checked": key in checks,
+            "due": due,
+            "independent": len(ids),
+            "assisted": sum(r["status"] == "assisted" for r in rows),
+            "explain": explained,
+            "delayed": delayed,
+            "transfer": transferred,
+            "evidence": [r["id"] for r in rows[-8:]],
+            "dimensions": dict(dims),
+            "gap": (
+                "课程待补充"
+                if not lesson.get("variants")
+                else "已能独立做"
+                if status == "已掌握"
+                else "还需练习"
+                if rows or key in checks or key in manual
+                else "待诊断"
+            ),
+        }
+    return graph, dates
+
+
+def gaps(records):
+    """Use distinct attempts, and retire a gap when later unaided transfer addresses it."""
+    seen = defaultdict(list)
+    for r in records:
+        if r["status"] in ("interrupted", "skipped", "paused", "converted"):
+            continue
+        keys = set(r["skills"])
+        if (
+            r["status"] == "independent"
+            and r["verified"]
+            and PROBLEMS.get(r["ref"], {}).get("independent")
+        ):
+            for (original, cause), bucket in list(seen.items()):
+                remedy = RESCUE[cause][0]
+                dimension = {
+                    "right": "boundary",
+                    "boundary": "boundary",
+                    "monotonicity": "explain",
+                    "proof": "explain",
+                    "overflow": "implement",
+                    "implementation": "implement",
+                }.get(cause)
+                if (original in keys or remedy in keys) and (
+                    not dimension or dimension in r["dimensions"]
+                ):
+                    bucket.clear()
+        if r["cause"] in RESCUE and r["status"] not in ("independent",):
+            for skill in r["skills"][:1]:
+                seen[(skill, r["cause"])].append(r)
+    return sorted(
+        ((key, rows) for key, rows in seen.items() if rows),
+        key=lambda val: (-len(val[1]), -val[1][-1]["id"], val[0]),
+    )
+
+
+def recommendations(*, profile, records, graph, dates, plans, opened, seen, minutes, today, skip=()):
+    """Produce one task and at most two choices. Sorting is stable for identical inputs."""
+    pool = []
+    all_goal = goal_ids(profile.goal)
+    completed = {r["ref"] for r in records if r["status"] == "independent"}
+    later = {(p.kind, p.ref) for p in plans if p.postponed_until and p.postponed_until > today}
+    selected = set(skip)
+
+    def add(
+        priority,
+        kind,
+        ref,
+        title,
+        reason,
+        estimate,
+        skill="",
+        proof=None,
+        condition="",
+        change="",
+        focus="",
+    ):
+        if ref in selected or (kind, ref) in later:
+            return
+        if kind == "problem" and ref in completed and priority > 10:
+            return
+        amount = min(minutes, estimate)
+        if not condition:
+            condition = "能解释关键条件，并无提示完成不同情境的练习。"
+        if estimate > minutes:
+            reason += " 这次只做前 " + str(amount) + " 分钟，余下内容保留。"
+        pool.append(
+            (
+                priority,
+                {
+                    "kind": kind,
+                    "ref": ref,
+                    "skill": skill,
+                    "title": title,
+                    "reason": reason,
+                    "minutes": amount,
+                    "evidence": proof,
+                    "condition": condition,
+                    "change": change,
+                    "focus": focus,
+                },
+            )
+        )
+
+    for p in plans:
+        if p.done or (p.kind, p.ref) in later:
+            continue
+        obj = LESSONS.get(p.ref) if p.kind == "lesson" else PROBLEMS.get(p.ref)
+        obj = obj or {}
+        add(
+            0 if p.pinned else 10,
+            p.kind,
+            p.ref,
+            obj.get("title", p.ref),
+            p.reason or "这是你选定的任务。",
+            obj.get("minutes", 25),
+            obj.get("lesson", p.ref if p.kind == "lesson" else ""),
+        )
+    for ref, schedule in dates.items():
+        if not schedule["ready"] or ("problem", ref) in later:
+            continue
+        item = PROBLEMS.get(ref)
+        if not item:
+            continue
+        add(
+            5,
+            "review",
+            ref,
+            "无提示重做 · " + item["title"],
+            "上次借助过提示，今天换空白草稿验证。"
+            if schedule["assisted"]
+            else "到了间隔复习时间。先关掉旧代码，试着回忆关键条件。",
+            item["minutes"],
+            item["lesson"],
+            schedule["attempt"],
+            "用空白草稿重做，并解释上次的易错条件。",
+        )
+    for (skill, cause), rows in gaps(records):
+        remedy, title, prompt, target = RESCUE[cause]
+        if remedy not in LESSONS:
+            remedy = skill
+        row = rows[-1]
+        repeated = len(rows) > 1
+        why = (
+            f"最近 {len(rows)} 次练习涉及「{CAUSES[cause]}」。"
+            if repeated
+            else "这次失误先用一个小例子确认原因。"
+        )
+        add(
+            3 if repeated else 7,
+            "lesson",
+            remedy,
+            title,
+            why + prompt,
+            12 if repeated else 6,
+            remedy,
+            row["id"],
+            "说出最小反例，再回到原题检查。",
+            "插入短课和新题" if repeated else "先诊断，暂不判弱项",
+            cause,
+        )
+        if repeated:
+            options = [target, *LESSONS.get(remedy, {}).get("variants", [])]
+            new = next((k for k in options if k in PROBLEMS and k not in seen), None)
+            if new:
+                add(
+                    6,
+                    "check",
+                    new,
+                    "检查刚才的薄弱环节",
+                    "用陌生情境独立验证。",
+                    PROBLEMS[new]["minutes"],
+                    remedy,
+                    row["id"],
+                )
+    for a in opened:
+        item = PROBLEMS.get(a.problem_id)
+        if not item:
+            continue
+        if a.help_level >= 2 or a.verified_at:
+            new = next((k for k in LESSONS[item["lesson"]]["variants"] if k not in seen), None)
+            if new:
+                add(
+                    8,
+                    "check",
+                    new,
+                    "换一道没见过的题",
+                    "保留本题进展，再单独验证能否迁移。",
+                    PROBLEMS[new]["minutes"],
+                    item["lesson"],
+                    a.pk,
+                )
+        add(
+            2 if a.mode == "independent" else 4 if not a.help_level and not a.verified_at else 9,
+            "resume",
+            a.problem_id,
+            "继续 · " + item["title"],
+            "已保留上次的代码和测试记录。" if not a.verified_at else "自测已通过，补充解法和复盘即可。",
+            5 if a.verified_at else item["minutes"],
+            item["lesson"],
+            a.pk,
+        )
+    if profile.focus and profile.focus in LESSONS and graph[profile.focus]["status"] != "已掌握":
+        lesson = LESSONS[profile.focus]
+        add(
+            4.5,
+            "lesson",
+            profile.focus,
+            lesson["title"],
+            "这是你选定的专题。",
+            lesson["minutes"],
+            profile.focus,
+        )
+    for key in all_goal:
+        lesson = LESSONS[key]
+        state = graph[key]
+        if state["status"] == "已掌握":
+            continue
+        unseen = [k for k in lesson["variants"] if k not in seen]
+        if state["independent"] or state["assisted"]:
+            if unseen:
+                ref = unseen[0]
+                add(
+                    12 if not state["transfer"] else 22,
+                    "check",
+                    ref,
+                    "我真的会了吗",
+                    "已有练习记录，换个新情境自行选择方法。",
+                    PROBLEMS[ref]["minutes"],
+                    key,
+                    state["evidence"][-1] if state["evidence"] else None,
+                    "无提示完成，并说出一个适用条件。",
+                    "已移除同类重复任务，保留间隔复习。",
+                )
+            continue
+        if state["checked"]:
+            ref = lesson["guided"]
+            add(
+                14,
+                "problem",
+                ref,
+                PROBLEMS[ref]["title"],
+                "你已通过理解检查，用真实输入检验实现和边界。",
+                PROBLEMS[ref]["minutes"],
+                key,
+            )
+            continue
+        prev = lesson["prerequisites"]
+        missing = sum(graph.get(k, {}).get("status") not in ("已掌握", "待复习") for k in prev)
+        path = lesson["minutes"] + PROBLEMS[lesson["guided"]]["minutes"] + 5
+        priority = 35 + min(3, missing) + abs(path - minutes) / 8
+        why = "先修没有已知缺口，适合尝试。" if not missing else "可先诊断，已会的先修可以跳过。"
+        if state["status"] == "学习中":
+            priority = 16
+            why = "上次学到了这里，继续完成理解检查。"
+        elif profile.goal == "green":
+            if minutes <= 20 and key in ("indices", "integers", "complexity"):
+                priority = {"indices": 23, "integers": 20, "complexity": 22}[key]
+                why = "用短时间判断一个容易丢分的细节。没有历史时先诊断。"
+            elif minutes > 20 and key in ("prefix", "binary", "binary-answer"):
+                ideal = {"prefix": 45, "binary": 60, "binary-answer": 90}[key]
+                priority = 24 + abs(ideal - minutes) / 9
+                why = "以黄题为起点，这个专题可以串起手算、实现和一次变式。"
+        if prev and missing == 0:
+            priority -= 6
+        add(
+            priority,
+            "lesson",
+            key,
+            lesson["title"],
+            why,
+            lesson["minutes"] if minutes < 25 else path,
+            key,
+        )
+    result = []
+    identities = set()
+    skills = Counter()
+    for _, task in sorted(pool, key=lambda row: (row[0], row[1]["ref"], row[1]["kind"])):
+        if task["ref"] in identities:
+            continue
+        if task["skill"] and skills[task["skill"]] >= 2:
+            continue
+        identities.add(task["ref"])
+        skills[task["skill"]] += 1
+        result.append(task)
+        if len(result) == 3:
+            break
+    return result

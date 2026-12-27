@@ -10,7 +10,6 @@ from core.http import Error, check_int
 
 from .models import Grant, SiteLimits, Usage
 
-
 LIMIT_FIELDS = {
     "daily_requests": (1, 1_000_000),
     "monthly_requests": (1, 30_000_000),
@@ -66,7 +65,9 @@ def account_quota(user, grant):
     used = stats(Usage.objects.filter(user=user), now)
     return {
         "limits": read_limits(grant) if grant and grant.enabled else None,
-        "used": used, "dayReset": tomorrow.isoformat(), "monthReset": next_month.isoformat(),
+        "used": used,
+        "dayReset": tomorrow.isoformat(),
+        "monthReset": next_month.isoformat(),
     }
 
 
@@ -109,8 +110,14 @@ def reserve(user, model, request_id, reservation, *, purpose="teach"):
         raise Error("测试连接需要管理员权限。", 403)
     enforce(site, stats(Usage.objects, now), reservation, "全站")
     return Usage.objects.create(
-        user=user, model=model, request_id=request_id, started=now,
-        name=model.name, provider=model.provider, tokens=reservation, purpose=purpose,
+        user=user,
+        model=model,
+        request_id=request_id,
+        started=now,
+        name=model.name,
+        provider=model.provider,
+        tokens=reservation,
+        purpose=purpose,
         deadline=now + timedelta(seconds=model.timeout + 5),
     )
 
@@ -139,7 +146,8 @@ def breakdown(now):
         Usage.objects.filter(started__gte=month)
         .values("user_id", "provider", "name", "purpose")
         .annotate(
-            requests=Count("id"), tokenCount=Sum("tokens"),
+            requests=Count("id"),
+            tokenCount=Sum("tokens"),
             estimates=Count("id", filter=Q(estimated=True)),
             failures=Count("id", filter=~Q(status__in=("running", "done"))),
         )

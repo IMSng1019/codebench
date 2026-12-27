@@ -1,8 +1,34 @@
 from django.urls import path
 
-from . import auth
+from . import auth, learning, problems, workspaces
 
 urlpatterns = [
+    path("activity", learning.activity),
+    path("catalog", learning.catalog),
+    path("dashboard", learning.dashboard),
+    path("lesson", learning.lesson),
+    path("lesson/step", learning.step),
+    path("quiz", learning.quiz),
+    path("help", learning.help_content),
+    path("attempts/<int:pk>", learning.attempt_info),
+    path("attempts/finish", learning.finish),
+    path("check", learning.check_in),
+    path("plan", learning.plan),
+    path("assess", learning.self_assess),
+    path("workspaces", workspaces.recent),
+    path("workspaces/open", workspaces.open_project),
+    path("workspaces/save", workspaces.save),
+    path("workspaces/<int:workspace>/versions", workspaces.versions),
+    path("workspaces/restore", workspaces.restore),
+    path("workspaces/zip", workspaces.import_zip),
+    path("snapshots/<int:pk>", workspaces.snapshot),
+    path("snapshots/<int:pk>/zip", workspaces.export_zip),
+    path("problems", problems.bank),
+    path("problems/preview", problems.preview),
+    path("problems/create", problems.create_problem),
+    path("problems/statement", problems.statements),
+    path("images", problems.upload),
+    path("images/<uuid:key>", problems.image),
     path("session", auth.session),
     path("auth/login", auth.sign_in),
     path("auth/logout", auth.sign_out),

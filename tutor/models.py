@@ -27,7 +27,9 @@ class Model(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["provider", "name", "protocol"], name="tutor_model"),
-            models.UniqueConstraint(fields=["default"], condition=models.Q(default=True), name="tutor_default"),
+            models.UniqueConstraint(
+                fields=["default"], condition=models.Q(default=True), name="tutor_default"
+            ),
         ]
 
 
@@ -70,9 +72,7 @@ class Usage(models.Model):
     estimated = models.BooleanField(default=True)
 
     class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["user", "request_id"], name="tutor_request")
-        ]
+        constraints = [models.UniqueConstraint(fields=["user", "request_id"], name="tutor_request")]
         indexes = [
             models.Index(fields=["user", "started"]),
             models.Index(fields=["status", "deadline"]),
@@ -92,9 +92,7 @@ class Thread(models.Model):
     updated = models.DateTimeField(auto_now=True)
 
     class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["user", "external_id"], name="tutor_chat_key")
-        ]
+        constraints = [models.UniqueConstraint(fields=["user", "external_id"], name="tutor_chat_key")]
         indexes = [models.Index(fields=["user", "scope", "subject", "updated"])]
 
 
@@ -149,7 +147,5 @@ class Memory(models.Model):
     updated = models.DateTimeField(auto_now=True)
 
     class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["user", "external_id"], name="tutor_memory_key")
-        ]
+        constraints = [models.UniqueConstraint(fields=["user", "external_id"], name="tutor_memory_key")]
         indexes = [models.Index(fields=["user", "state", "skill"])]

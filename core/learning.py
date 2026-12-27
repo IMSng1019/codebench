@@ -1,0 +1,658 @@
+"""Evidence, attempt lifetimes, review scheduling and auditable rewards."""
+
+from collections import defaultdict
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
+
+from curriculum import LESSONS, PROBLEMS
+from tutor.services import cancel_all, review_memories
+
+from . import roadmap
+from .http import Error, api, check_int, check_string, choice
+from .models import Attempt, Evidence, PersonalProblem, Plan, Profile, Reward
+from .policy import (
+    active_check,
+    active_contest,
+    current_attempt,
+    problem_exists,
+    record_help,
+    study_allowed,
+)
+from .workspaces import restore_recent
+
+REWARDS = {
+    "lesson": (5, "通过理解检查"),
+    "independent": (10, "首次独立完成"),
+    "recall": (5, "到期独立重做"),
+    "regression": (5, "修复并通过回归"),
+}
+RULE_VERSION = 1
+LEVEL_SIZE = 100
+RATINGS = ("independent", "hint", "forgot", "unsure")
+VERDICTS = ("", "未提交", "AC", "WA", "CE", "TLE", "MLE", "RE", "OLE", "部分通过", "其他")
+STATUSES = ("未学", "学习中", "练习中", "待复习", "已掌握")
+
+
+def award(user, rule, key, ref, attempt=None):
+    # The rule version records attribution, not identity. A new tariff must never re-pay a past fact.
+    row, _ = Reward.objects.get_or_create(
+        user=user,
+        event=f"{rule}:{key}",
+        defaults={
+            "rule": rule,
+            "rule_version": RULE_VERSION,
+            "amount": REWARDS[rule][0],
+            "ref": ref,
+            "attempt": attempt,
+        },
+    )
+    if not row.valid:
+        row.valid = True
+        row.attempt = attempt
+        row.save(update_fields=["valid", "attempt"])
+    return row
+
+
+def _day(value):
+    return timezone.localdate(value)
+
+
+def _dict(row):
+    return {
+        "id": row.pk,
+        "ref": row.problem_id,
+        "status": row.status,
+        "mode": row.mode,
+        "verified": bool(row.verified_at),
+        "date": _day(row.finished_at or row.created_at),
+        "skills": row.skill_ids,
+        "dimensions": row.dimensions,
+        "help": row.help_level,
+        "cause": row.cause,
+        "rating": row.self_rating,
+    }
+
+
+def detail(row):
+    return {
+        **_dict(row),
+        "created": row.created_at,
+        "finished": row.finished_at,
+        "verifiedBy": row.verified_by,
+        "method": row.method,
+        "elapsed": row.elapsed,
+        "breaks": row.breaks,
+        "reflection": row.reflection,
+        "external": row.external,
+        "groups": row.failed_groups,
+        "revisited": row.revisited,
+        "helpLog": row.help_log,
+        "version": row.content_version,
+    }
+
+
+def _limits(user):
+    profile, _ = Profile.objects.get_or_create(user=user)
+    return profile, profile.intervals or roadmap.DEFAULT_INTERVALS
+
+
+def _reconcile(user, ref):
+    """Recalculate entitlements for a corrected problem, preserving audit rows and original values."""
+    _, intervals = _limits(user)
+    rows = Attempt.objects.filter(user=user, problem_id=ref, finished_at__isnull=False).order_by(
+        "finished_at", "pk"
+    )
+    first = None
+    assisted = False
+    due = None
+    stage = 0
+    valid = []
+    for row in rows:
+        day = _day(row.finished_at)
+        if row.help_level >= 2:
+            assisted = True
+        if row.verified_at and row.status == "independent":
+            if not first and not assisted and due is None:
+                first = award(user, "independent", ref, ref, row)
+                valid.append(first.pk)
+            if due and day >= due and row.mode == "independent":
+                valid.append(award(user, "recall", f"{ref}:{due.isoformat()}", ref, row).pk)
+                stage = min(stage + 1, len(intervals) - 1)
+        if row.status in roadmap.PASS or row.self_rating == "forgot":
+            if row.status != "independent":
+                stage = max(stage - 1, 0)
+            due = day + timedelta(days=intervals[stage])
+    Reward.objects.filter(user=user, ref=ref, rule__in=["independent", "recall"], valid=True).exclude(
+        pk__in=valid
+    ).update(valid=False)
+
+
+def _set_last(user, kind, key):
+    profile, _ = Profile.objects.get_or_create(user=user)
+    profile.last_kind, profile.last_ref = kind, key
+    profile.save(update_fields=["last_kind", "last_ref"])
+
+
+def _active(user):
+    contest, exam = active_contest(user), active_check(user)
+    return {
+        "exam": exam.problem_id if exam else None,
+        "contest": None
+        if not contest
+        else {
+            "id": contest.pk,
+            "name": contest.name,
+            "focus": contest.focus,
+            "ends": contest.ends_at,
+            "problems": contest.problems,
+            "rules": contest.rules,
+            "mode": contest.mode,
+        },
+    }
+
+
+@api("GET")
+def activity(request):
+    return {**_active(request.user), "user": request.user.pk, "server": timezone.now()}
+
+
+@api("GET")
+def catalog(request):
+    study_allowed(request.user)
+    keys = (
+        "id",
+        "title",
+        "chapter",
+        "skills",
+        "version",
+        "minutes",
+        "prerequisites",
+        "source",
+        "scope",
+        "keywords",
+        "guided",
+        "variants",
+        "tools",
+        "reading",
+    )
+    return {
+        "lessons": [{k: item[k] for k in keys} for item in LESSONS.values()],
+        "goals": roadmap.GOALS,
+        "dimensions": roadmap.DIMENSIONS,
+        "causes": roadmap.CAUSES,
+        "verdicts": VERDICTS,
+        "states": STATUSES,
+    }
+
+
+@api("POST")
+@transaction.atomic
+def lesson(request):
+    user, data = request.user, request.data
+    study_allowed(user)
+    ref = choice(data.get("ref"), LESSONS, "课程")
+    obj = LESSONS[ref]
+    example = PROBLEMS[obj["guided"]]
+    item = Evidence.objects.get_or_create(
+        user=user, key="visit:" + ref, defaults={"kind": "visit", "ref": ref, "version": obj["version"]}
+    )[0]
+    if data.get("remember", True):
+        _set_last(user, "lesson", ref)
+    return {
+        **obj,
+        "quiz": {k: obj["quiz"][k] for k in ("question", "options")},
+        "guidedTitle": example["title"],
+        "hasCode": bool(example["code"]),
+        "completed": Evidence.objects.filter(user=user, key="lesson:" + ref).exists(),
+        "progress": item.detail,
+    }
+
+
+@api("POST")
+@transaction.atomic
+def step(request):
+    study_allowed(request.user)
+    ref = choice(request.data.get("ref"), LESSONS, "课程")
+    row = Evidence.objects.get(user=request.user, key="visit:" + ref)
+    row.detail = {
+        "step": check_int(request.data.get("step"), 0, len(LESSONS[ref]["trace"]["rows"])),
+        "prediction": check_string(request.data.get("prediction", ""), 1000, empty=True),
+    }
+    row.save(update_fields=["detail"])
+    return {"ok": True}
+
+
+@api("POST")
+@transaction.atomic
+def quiz(request):
+    user, data = request.user, request.data
+    kind = choice(data.get("kind"), ("lesson", "problem"))
+    if kind == "lesson":
+        study_allowed(user)
+        ref = choice(data.get("ref"), LESSONS)
+        item = LESSONS[ref]
+    else:
+        ref = choice(data.get("ref"), PROBLEMS)
+        item = PROBLEMS[ref]
+        if active_contest(user) or (active_check(user) and active_check(user).problem_id != ref):
+            raise Error("当前训练不允许回答此题。", 403)
+    question = item["quiz"]
+    if not question:
+        raise Error("这道题需要在工作台运行自测。")
+    ans = check_int(data.get("answer"), 0, len(question["options"]) - 1)
+    correct = question["answer"] == ans
+    if kind == "lesson":
+        if correct:
+            Evidence.objects.get_or_create(
+                user=user,
+                key="lesson:" + ref,
+                defaults={
+                    "kind": "lesson",
+                    "ref": ref,
+                    "version": item["version"],
+                    "detail": {"answer": ans},
+                },
+            )
+            award(user, "lesson", ref, ref)
+            Plan.objects.filter(user=user, kind="lesson", ref=ref).update(done=True)
+        else:
+            Evidence.objects.update_or_create(
+                user=user,
+                key="retry:" + ref,
+                defaults={
+                    "kind": "retry",
+                    "ref": ref,
+                    "version": item["version"],
+                    "detail": {"answer": ans},
+                },
+            )
+    else:
+        row = current_attempt(user, ref)
+        if row.answer is not None and row.mode == "independent":
+            raise Error("本次检测已经作答，请先结束检测。", 409)
+        if not row.verified_at:
+            row.answer = ans
+            if correct:
+                row.verified_at = timezone.now()
+                row.verified_by = f"quiz:{row.pk}"
+            else:
+                row.failed_groups = ["理解检查"]
+                if row.mode != "independent":
+                    row.help_level = max(row.help_level, 3)
+            row.save()
+        if row.mode == "independent":
+            return {"correct": correct, "explanation": "本次检测已记录，交卷后可查看解析。"}
+    return {"correct": correct, "explanation": question["explanation"], "answer": question["answer"]}
+
+
+@api("POST")
+@transaction.atomic
+def help_content(request):
+    user, data = request.user, request.data
+    study_allowed(user)
+    ref = choice(data.get("ref"), PROBLEMS, "题目")
+    problem = PROBLEMS[ref]
+    kind = choice(data.get("kind"), ("hint", "solution", "example", "stuck"))
+    if kind == "hint":
+        level = check_int(data.get("level"), 1, 3)
+        record_help(user, "problem", ref, (2, 3, 5)[level - 1], f"hint:{level}")
+        return {"text": problem["hints"][level - 1], "level": level}
+    if kind == "stuck":
+        cause = choice(data.get("cause"), roadmap.RESCUE)
+        skill, title, text, _ = roadmap.RESCUE[cause]
+        record_help(user, "problem", ref, 2, "stuck:" + cause)
+        return {"lesson": skill, "title": title, "text": text}
+    if kind == "example" and problem["independent"]:
+        raise Error("这道题是独立练习。")
+    record_help(user, "problem", ref, 6, "solution")
+    return {k: problem[k] for k in ("solution", "mistake", "review", "code", "quiz")}
+
+
+@api("GET")
+def attempt_info(request, pk):
+    row = Attempt.objects.get(pk=pk, user=request.user)
+    exam = active_check(request.user)
+    if active_contest(request.user) or exam and exam != row:
+        raise Error("暂时隐藏历史记录。", 403)
+    visible = detail(row)
+    if exam:
+        visible["skills"] = []
+    return visible
+
+
+@api("POST")
+@transaction.atomic
+def check_in(request):
+    """Begin a fresh independent attempt or explicitly convert the current one."""
+    data, user = request.data, request.user
+    if active_contest(user):
+        raise Error("请先结束比赛。", 403)
+    action = choice(data.get("action"), ("begin", "convert", "pause"))
+    exam = active_check(user)
+    if action == "begin":
+        ref = choice(data.get("ref"), PROBLEMS, "站内题")
+        if exam and exam.problem_id != ref:
+            raise Error("请先结束当前独立检测。", 409)
+        if not exam:
+            now = timezone.now()
+            old = Attempt.objects.filter(user=user, problem_id=ref, finished_at=None).first()
+            if old and old.verified_at:
+                raise Error("这道题刚通过自测，请先完成复盘。", 409)
+            if old:
+                old.finished_at, old.status = now, "paused"
+                old.save(update_fields=["finished_at", "status"])
+            exam = current_attempt(user, ref, "independent")
+            cancel_all(user)
+        return {"ref": ref, "attempt": exam.pk}
+    if not exam or check_int(data.get("attempt")) != exam.pk:
+        raise Error("该检测已结束。", 409)
+    if action == "convert" and data.get("confirmed") is not True:
+        raise Error("确认后才能转为练习。", 409)
+    if exam.verified_at:
+        raise Error("自测已通过，请先交卷，再从复盘进入学习。", 409)
+    exam.status = "converted" if action == "convert" else "paused"
+    exam.finished_at = timezone.now()
+    exam.elapsed = max(0, int((exam.finished_at - exam.created_at).total_seconds()))
+    exam.save()
+    if action == "convert":
+        practice = current_attempt(user, exam.problem_id)
+        practice.source = f"continued:{exam.pk}"
+        practice.save(update_fields=["source"])
+    return {"ref": exam.problem_id, "attempt": exam.pk}
+
+
+def _finish_status(row, requested):
+    if requested in ("paused", "skipped", "interrupted") and not row.verified_at:
+        return requested
+    if row.verified_at:
+        return (
+            "assisted"
+            if row.help_level >= 2 or row.self_rating in ("hint", "forgot")
+            else "independent"
+        )
+    if row.external == "AC":
+        return "assisted" if row.help_level >= 2 or row.self_rating == "hint" else "reported"
+    if (
+        row.self_rating == "forgot"
+        or row.failed_groups
+        or row.cause
+        or row.external not in ("", "未提交")
+    ):
+        return "failed"
+    return "reported"
+
+
+@api("POST")
+@transaction.atomic
+def finish(request):
+    data, user = request.data, request.user
+    row = Attempt.objects.get(user=user, pk=check_int(data.get("id")))
+    exam = active_check(user)
+    if active_contest(user) or (exam and row != exam):
+        raise Error("当前训练中无法更改其他记录。", 403)
+    correction = data.get("correct") is True
+    if row.finished_at and not correction:
+        return detail(row)
+    if correction and not row.finished_at:
+        raise Error("这次练习还未结束。")
+    now = timezone.now()
+    row.cause = choice(data.get("cause", row.cause), ["", *roadmap.CAUSES])
+    row.method = check_string(data.get("method", row.method), 600, empty=True)
+    row.reflection = check_string(data.get("reflection", row.reflection), 10000, empty=True)
+    row.self_rating = choice(data.get("rating", row.self_rating or "unsure"), RATINGS)
+    row.elapsed = check_int(
+        data.get(
+            "elapsed",
+            row.elapsed if correction else max(0, int((now - row.created_at).total_seconds())),
+        ),
+        0,
+        31_536_000,
+    )
+    row.breaks = check_int(data.get("breaks", row.breaks), 0, 10000)
+    row.external = choice(data.get("external", row.external), VERDICTS)
+    if row.problem_id in PROBLEMS and row.external not in ("", "未提交"):
+        raise Error("站内原创题没有原站提交结果。")
+    skills = data.get("skills", row.skill_ids)
+    dims = data.get("dimensions", row.dimensions)
+    if not isinstance(skills, list) or not isinstance(dims, list) or len(skills) > 16 or len(dims) > 5:
+        raise Error("请确认实际练习到的技能。")
+    row.skill_ids = list(dict.fromkeys(choice(s, LESSONS, "技能") for s in skills))
+    row.dimensions = list(dict.fromkeys(choice(d, roadmap.DIMENSIONS, "维度") for d in dims))
+    row.status = _finish_status(row, data.get("status") if not correction else row.status)
+    row.finished_at = row.finished_at or now
+    row.save()
+    if row.status in roadmap.PASS or row.external == "AC":
+        Plan.objects.filter(user=user, ref=row.problem_id, kind="problem").update(done=True)
+    _reconcile(user, row.problem_id)
+    if not correction and row.status not in ("paused", "skipped", "interrupted"):
+        for skill in row.skill_ids:
+            review_memories(
+                user,
+                skill,
+                row.problem_id,
+                row.status == "independent"
+                and bool(PROBLEMS.get(row.problem_id, {}).get("independent")),
+            )
+    return detail(row)
+
+
+@api("POST")
+@transaction.atomic
+def plan(request):
+    data, user = request.data, request.user
+    study_allowed(user)
+    kind = choice(data.get("kind"), ("lesson", "problem"))
+    ref = check_string(data.get("ref"), 240)
+    if kind == "lesson":
+        choice(ref, LESSONS)
+    elif not problem_exists(user, ref):
+        from .workspaces import _initialize_external
+
+        _initialize_external(user, ref)
+        if not problem_exists(user, ref):
+            raise Error("未找到题目。", 404)
+    action = choice(data.get("action"), ("pin", "unpin", "defer", "remove", "resume"))
+    if action == "remove":
+        Plan.objects.filter(user=user, kind=kind, ref=ref).delete()
+        return {"ok": True}
+    item, _ = Plan.objects.get_or_create(user=user, kind=kind, ref=ref)
+    if action == "defer":
+        item.postponed_until = timezone.localdate() + timedelta(
+            days=check_int(data.get("days", 1), 1, 366)
+        )
+        item.reason = "这是之前推迟的练习。"
+    elif action == "resume":
+        item.postponed_until = None
+    else:
+        item.pinned = action == "pin"
+        item.postponed_until = None
+        item.reason = "你固定了这项任务。" if item.pinned else "你把这项任务留在了计划中。"
+    item.done = False
+    item.save()
+    return {"ok": True}
+
+
+@api("POST")
+@transaction.atomic
+def self_assess(request):
+    study_allowed(request.user)
+    ref = choice(request.data.get("ref"), LESSONS)
+    status = choice(request.data.get("status"), ["auto", *STATUSES])
+    key = "manual:" + ref
+    if status == "auto":
+        Evidence.objects.filter(user=request.user, key=key).delete()
+    else:
+        Evidence.objects.update_or_create(
+            user=request.user,
+            key=key,
+            defaults={
+                "ref": ref,
+                "kind": "manual",
+                "detail": {"status": status},
+            },
+        )
+    return {"ok": True}
+
+
+def _growth(user, records, graph, today):
+    history = [
+        {
+            "id": r.pk,
+            "rule": r.rule,
+            "reason": REWARDS[r.rule][1],
+            "points": r.amount,
+            "ref": r.ref,
+            "date": r.created_at,
+            "attempt": r.attempt_id,
+            "version": r.rule_version,
+        }
+        for r in Reward.objects.filter(user=user, valid=True).order_by("-created_at")
+    ]
+    xp = sum(item["points"] for item in history)
+    transfers = defaultdict(dict)
+    week_start = today - timedelta(days=today.weekday())
+    week = {"first": [], "assisted": [], "recall": []}
+    first = {}
+    for record in records:
+        ref = record["ref"]
+        if record["status"] == "independent" and record["verified"]:
+            if PROBLEMS.get(ref, {}).get("independent"):
+                for skill in record["skills"]:
+                    transfers[skill][ref] = record["id"]
+            if record["date"] >= week_start:
+                if ref not in first:
+                    week["first"].append(record["id"])
+                elif first[ref] < record["date"] and record["mode"] == "independent":
+                    week["recall"].append(record["id"])
+            first.setdefault(ref, record["date"])
+        elif record["status"] == "assisted" and record["date"] >= week_start:
+            week["assisted"].append(record["id"])
+    trophies = []
+    for rule, name, condition in (
+        ("regression", "反例猎手", "保留合法反例，让旧版失败、修正版通过回归。"),
+        ("recall", "记得住", "在复习到期后无提示完成一次重做。"),
+    ):
+        matches = [item for item in history if item["rule"] == rule]
+        trophies.append(
+            {
+                "name": name,
+                "condition": condition,
+                "earned": bool(matches),
+                "ref": matches[-1]["ref"] if matches else "",
+                "attempts": [m["attempt"] for m in matches if m["attempt"]],
+            }
+        )
+    best = max(transfers.values(), key=len, default={})
+    trophies.append(
+        {
+            "name": "举一反三",
+            "condition": "无提示完成同一技能的两道不同情境变式。",
+            "earned": len(best) >= 2,
+            "attempts": list(best.values()),
+        }
+    )
+    return {
+        "xp": xp,
+        "level": 1 + xp // LEVEL_SIZE,
+        "perLevel": LEVEL_SIZE,
+        "events": history,
+        "badges": trophies,
+        "week": week,
+        "topics": [k for k, v in graph.items() if v["status"] == "已掌握" and not v["manual"]],
+    }
+
+
+def _learning_state(user, minutes=None, skip=()):
+    today = timezone.localdate()
+    profile, intervals = _limits(user)
+    plans = list(Plan.objects.filter(user=user, done=False).order_by("created_at"))
+    rows = list(Attempt.objects.filter(user=user).order_by("finished_at", "id"))
+    records = [_dict(r) for r in rows if r.finished_at]
+    opened = [r for r in rows if not r.finished_at]
+    seen = {r.problem_id for r in rows}
+    facts = list(
+        Evidence.objects.filter(user=user, kind__in=["lesson", "visit", "manual"]).values(
+            "ref", "kind", "detail"
+        )
+    )
+    checks = {f["ref"] for f in facts if f["kind"] == "lesson"}
+    visits = {f["ref"] for f in facts if f["kind"] == "visit"}
+    manual = {f["ref"]: f["detail"]["status"] for f in facts if f["kind"] == "manual"}
+    postponed = {p.ref: p.postponed_until for p in plans if p.kind == "problem" and p.postponed_until}
+    graph, dates = roadmap.project(records, checks, manual, visits, today, intervals, postponed)
+    args = {
+        "profile": profile,
+        "records": records,
+        "graph": graph,
+        "dates": dates,
+        "plans": plans,
+        "opened": opened,
+        "seen": seen,
+        "minutes": minutes or profile.minutes,
+        "today": today,
+        "skip": skip,
+    }
+    tasks = roadmap.recommendations(**args)
+    available = [p for p in PROBLEMS.values() if p["independent"] and p["id"] not in seen]
+
+    def rank(p):
+        s = graph[p["lesson"]]
+        return (
+            not s["checked"] and not s["independent"],
+            p["minutes"] > args["minutes"],
+            -len(p["skills"]),
+            abs(args["minutes"] - p["minutes"]),
+            p["id"],
+        )
+
+    picks = []
+    for p in sorted(available, key=rank):
+        if all(k["lesson"] != p["lesson"] for k in picks):
+            picks.append(p)
+        if len(picks) == 3:
+            break
+    problems = dict(PersonalProblem.objects.filter(user=user).values_list("problem_id", "title"))
+    for item in tasks:
+        if item["ref"] in problems:
+            item["title"] = problems[item["ref"]]
+    return {
+        "tasks": tasks,
+        "skills": graph,
+        "reviews": list(dates.values()),
+        "growth": _growth(user, records, graph, today),
+        "plan": [
+            {
+                "id": p.pk,
+                "kind": p.kind,
+                "ref": p.ref,
+                "pinned": p.pinned,
+                "until": p.postponed_until,
+                "reason": p.reason,
+            }
+            for p in plans
+        ],
+        "drafts": restore_recent(user, 12),
+        "records": [
+            detail(r) for r in sorted(rows, key=lambda r: r.finished_at or r.created_at, reverse=True)
+        ],
+        "goalIds": roadmap.goal_ids(profile.goal),
+        "challenge": [{"id": p["id"], "minutes": p["minutes"]} for p in picks],
+        "today": today,
+        "seen": sorted(seen),
+        "privateNames": problems,
+    }
+
+
+@api("GET")
+def dashboard(request):
+    study_allowed(request.user)
+    minutes = request.GET.get("minutes")
+    if minutes and not (minutes.isascii() and minutes.isdigit() and len(minutes) < 5):
+        raise Error("时间无效。")
+    return _learning_state(
+        request.user,
+        check_int(int(minutes), 1, 720) if minutes else None,
+        request.GET.getlist("skip")[:100],
+    )

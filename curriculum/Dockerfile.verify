@@ -1,0 +1,6 @@
+# Build with curriculum/ as the whole context. This image is for offline course CI only.
+FROM docker.io/library/gcc@sha256:d7ba5f5bf309d1cc95c1b9513ed347af37cc999388ec0834e323a3390d27a356
+WORKDIR /opt/codebench
+COPY *.py /opt/codebench/curriculum/
+USER 65534:65534
+CMD ["python3", "-B", "-m", "curriculum.verify_cpp"]
