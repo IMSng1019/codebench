@@ -1,6 +1,7 @@
 ARG CB_BASE_IMAGE=docker.io/library/python@sha256:493c6c74ffc9a9c235ac232846b1fef2820e08dcdf3ac3218b31a9ca074ff66d
 FROM ${CB_BASE_IMAGE} AS proxy
 COPY --chmod=0555 .cache/caddy /usr/local/bin/caddy
+COPY .cache/caddy-LICENSE /usr/local/share/licenses/caddy/LICENSE
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 ENV XDG_DATA_HOME=/var/lib/caddy XDG_CONFIG_HOME=/tmp
 RUN mkdir -p /var/lib/caddy && chown 10001:10001 /var/lib/caddy

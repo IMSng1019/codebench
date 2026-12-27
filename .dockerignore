@@ -9,7 +9,7 @@
 !runs/
 !runs/**/*.py
 !runner/__init__.py
-!runner/pki.py
+!runner/address.py
 !runner/protocol.py
 !runner/reduction.py
 !runner/bundle.py
@@ -22,6 +22,7 @@
 !deploy/health.py
 !deploy/linux-amd64.lock
 !.cache/caddy
+!.cache/caddy-LICENSE
 !.cache/wheels/*.whl
 **/__pycache__/
 **/tests/

@@ -2,7 +2,7 @@
 
 给自己和受邀同学用的中文算法竞赛工作台。站内课程、题面、编辑器资源、学习记录和复盘都保存在站点。模型服务可选。只有配置好站长控制的隔离节点后，浏览器才能提交站内自测任务。
 
-[开发计划](DEVELOPMENT_PLAN.md) · [当前进度](PROGRESS.md) · [架构](ARCHITECTURE.md) · [上线手册](docs/DEPLOYMENT.md) · [课程覆盖](docs/COURSE_COVERAGE.md) · [验收证据](docs/ACCEPTANCE.md)
+[预构建包说明](deploy/OFFLINE.md) · [开发计划](DEVELOPMENT_PLAN.md) · [当前进度](PROGRESS.md) · [架构](ARCHITECTURE.md) · [上线手册](docs/DEPLOYMENT.md) · [课程覆盖](docs/COURSE_COVERAGE.md) · [验收证据](docs/ACCEPTANCE.md)
 
 ![真实学习首页](docs/screenshots/today.png)
 
@@ -41,7 +41,7 @@ python manage.py runserver 127.0.0.1:8000 --noreload
 
 ### 正式环境
 
-按 [部署与恢复手册](docs/DEPLOYMENT.md) 准备 Linux 主机、DNS、HTTPS 和受控的私有执行节点。容器只将 Caddy 的 Web 端口对外公布。仓库无线上账号、服务令牌或已签发的私钥。真实服务器信息未提供，本次没有推送或远程部署。
+按 [部署与恢复手册](docs/DEPLOYMENT.md) 准备 Linux 主机、DNS、HTTPS 和受控的私有执行节点。容器只将 Caddy 的 Web 端口对外公布。仓库无线上账号、服务令牌或已签发的私钥。真实服务器信息未提供，本次没有推送或远程部署。请阅读 [安全复核与未修复依赖公告](docs/SECURITY.md)。
 
 ## 用站内功能完成第一次学习
 

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { post } from './api'
 import { Archive } from './Archive'
+import { RewardsAdmin } from './GoalReport'
 import { AIAdmin } from './tutor'
 import { LanguageAdmin, runLanguages, type RunStatus, type LangID } from './runs'
 import {
@@ -201,7 +202,12 @@ function Preferences() {
         <p className="muted small">更改目标时保留草稿和所有技能记录。长期记忆由你单独维护。</p>
       </div>
       <div className="card stack">
-        <h2>工作台与外观</h2>
+        <div className="section-head">
+          <h2>工作台与外观</h2>
+          <a className="small" href="/THIRD_PARTY_NOTICES.txt" rel="noreferrer" target="_blank">
+            开源组件许可
+          </a>
+        </div>
         <div className="form-grid">
           <label>
             默认语言
@@ -496,8 +502,20 @@ export function AdminPage({ section }: { section?: string }) {
           <CodeXml />
           语言与运行环境
         </button>
+        <button className={section === 'rewards' ? 'active' : ''} onClick={() => go('admin', 'rewards')}>
+          <Settings2 />
+          成长规则
+        </button>
       </div>
-      {section === 'ai' ? <AIAdmin /> : section === 'languages' ? <LanguageAdmin /> : <Accounts />}
+      {section === 'ai' ? (
+        <AIAdmin />
+      ) : section === 'languages' ? (
+        <LanguageAdmin />
+      ) : section === 'rewards' ? (
+        <RewardsAdmin />
+      ) : (
+        <Accounts />
+      )}
     </>
   )
 }

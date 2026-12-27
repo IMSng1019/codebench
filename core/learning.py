@@ -10,8 +10,8 @@ from curriculum import LESSON_EXPOSURES, LESSONS, PROBLEM_EXPOSURES, PROBLEMS
 from tutor.services import cancel_all, review_memories
 
 from . import roadmap
-from .http import Error, api, check_int, check_string, choice
-from .models import Attempt, Evidence, PersonalProblem, Plan, Profile, Reward
+from .http import Error, api, audit, check_int, check_string, choice
+from .models import Attempt, Evidence, PersonalProblem, Plan, Profile, Reward, RewardRules
 from .policy import (
     active_check,
     active_contest,
@@ -35,20 +35,60 @@ VERDICTS = ("", "未提交", "AC", "WA", "CE", "TLE", "MLE", "RE", "OLE", "部�
 STATUSES = ("未学", "学习中", "练习中", "待复习", "已掌握")
 
 
+def reward_rules(at=None):
+    versions = RewardRules.objects.order_by("-version")
+    if at:
+        versions = versions.filter(created_at__lte=at)
+    latest = versions.first()
+    return {
+        "version": latest.version if latest else RULE_VERSION,
+        "items": [
+            {
+                "id": key,
+                "label": label,
+                "points": latest.amounts.get(key, default) if latest else default,
+            }
+            for key, (default, label) in REWARDS.items()
+        ],
+    }
+
+
+@api("GET", "POST", staff=True)
+@transaction.atomic
+def change_rewards(request):
+    policy = reward_rules()
+    if request.method == "GET":
+        return policy
+    if check_int(request.data.get("version")) != policy["version"]:
+        raise Error("规则已在其他设备更改，请刷新后重新核对。", 409, "conflict")
+    changes = request.data.get("amounts")
+    if not isinstance(changes, dict) or set(changes) != set(REWARDS):
+        raise Error("请提供全部奖励类别。")
+    amounts = {k: check_int(v, 0, 100, "经验分值") for k, v in changes.items()}
+    if any(row["points"] != amounts[row["id"]] for row in policy["items"]):
+        row = RewardRules.objects.create(
+            version=policy["version"] + 1, author=request.user, amounts=amounts
+        )
+        audit(request.user, "rewards.revise", row.version)
+    return reward_rules()
+
+
 def award(user, rule, key, ref, attempt=None):
+    policy = reward_rules(at=attempt.finished_at if attempt else None)
+    amount = next(row["points"] for row in policy["items"] if row["id"] == rule)
     # The rule version records attribution, not identity. A new tariff must never re-pay a past fact.
     row, _ = Reward.objects.get_or_create(
         user=user,
         event=f"{rule}:{key}",
         defaults={
             "rule": rule,
-            "rule_version": RULE_VERSION,
-            "amount": REWARDS[rule][0],
+            "rule_version": policy["version"],
+            "amount": amount,
             "ref": ref,
             "attempt": attempt,
         },
     )
-    if not row.valid:
+    if not row.valid or row.attempt_id != (attempt.pk if attempt else None):
         row.valid = True
         row.attempt = attempt
         row.save(update_fields=["valid", "attempt"])
@@ -492,7 +532,13 @@ def finish(request):
         raise Error("请确认实际练习到的技能。")
     row.skill_ids = list(dict.fromkeys(choice(s, LESSONS, "技能") for s in skills))
     row.dimensions = list(dict.fromkeys(choice(d, roadmap.DIMENSIONS, "维度") for d in dims))
-    row.status = _finish_status(row, data.get("status") if not correction else row.status)
+    # A sealed pre-help segment is historical context; corrections to its
+    # description cannot turn it into a completed result or a weakness.
+    if not correction or row.status != "converted":
+        requested = choice(
+            data.get("status", "done"), ("done", "paused", "skipped", "interrupted", "independent")
+        )
+        row.status = _finish_status(row, requested if not correction else row.status)
     row.finished_at = row.finished_at or now
     row.save()
     tasks = Plan.objects.filter(user=user, ref=row.problem_id, kind="problem")
@@ -529,6 +575,7 @@ def finish(request):
                 skill,
                 row.problem_id,
                 row.status == "independent"
+                and not row.revisited
                 and bool(PROBLEMS.get(row.problem_id, {}).get("independent")),
             )
     return detail(row)
@@ -662,6 +709,7 @@ def _growth(user, records, graph, today):
         "xp": xp,
         "level": 1 + xp // LEVEL_SIZE,
         "perLevel": LEVEL_SIZE,
+        "rules": reward_rules(),
         "events": history,
         "badges": trophies,
         "week": week,
@@ -669,11 +717,14 @@ def _growth(user, records, graph, today):
     }
 
 
-def _learning_state(user, minutes=None, skip=()):
+def _learning_state(user, minutes=None, skip=(), *, compact=False):
     today = timezone.localdate()
     profile, intervals = _limits(user)
     plans = list(Plan.objects.filter(user=user, done=False).order_by("created_at"))
-    rows = list(Attempt.objects.filter(user=user).order_by("finished_at", "id"))
+    rows_query = Attempt.objects.filter(user=user).order_by("finished_at", "id")
+    if compact:
+        rows_query = rows_query.defer("help_log", "method", "reflection", "failed_groups")
+    rows = list(rows_query)
     records = _project_records(user, rows)
     opened = [r for r in rows if not r.finished_at]
     seen = {r.problem_id for r in rows} | set(
@@ -720,10 +771,36 @@ def _learning_state(user, minutes=None, skip=()):
             picks.append(p)
         if len(picks) == 3:
             break
+    goal = roadmap.goal_ids(profile.goal)
+    achieved = bool(goal) and all(graph[k]["status"] == "已掌握" for k in goal)
+    evidence_complete = achieved and all(not graph[k]["manual"] for k in goal)
+    next_goal = "green" if profile.goal in ("fundamentals", "contests") else "contests"
     problems = dict(PersonalProblem.objects.filter(user=user).values_list("problem_id", "title"))
     for item in tasks:
         if item["ref"] in problems:
             item["title"] = problems[item["ref"]]
+    chronological = sorted(rows, key=lambda r: r.finished_at or r.created_at, reverse=True)
+    if compact:
+        # The dashboard only needs the latest state and whether the guided
+        # task has ever been verified. Never return private journal details.
+        recent = {}
+        for row in chronological:
+            item = recent.setdefault(
+                row.problem_id,
+                {
+                    "id": row.pk,
+                    "ref": row.problem_id,
+                    "verified": False,
+                    "status": row.status,
+                    "finished": row.finished_at,
+                },
+            )
+            item["verified"] |= bool(row.verified_at)
+            if not item["finished"] and row.finished_at:
+                item.update(id=row.pk, finished=row.finished_at, status=row.status)
+        history = list(recent.values())
+    else:
+        history = [detail(r) for r in chronological]
     return {
         "tasks": tasks,
         "lastRef": profile.last_ref,
@@ -744,10 +821,11 @@ def _learning_state(user, minutes=None, skip=()):
             for p in plans
         ],
         "drafts": restore_recent(user, 12),
-        "records": [
-            detail(r) for r in sorted(rows, key=lambda r: r.finished_at or r.created_at, reverse=True)
-        ],
-        "goalIds": roadmap.goal_ids(profile.goal),
+        "records": history,
+        "goalIds": goal,
+        "goalComplete": achieved,
+        "verifiedGoal": evidence_complete,
+        "nextGoal": next_goal,
         "challenge": [{"id": p["id"], "minutes": p["minutes"]} for p in picks],
         "today": today,
         "seen": sorted(seen),
@@ -766,4 +844,5 @@ def dashboard(request):
         request.user,
         check_int(int(minutes), 1, 720) if minutes else None,
         request.GET.getlist("skip")[:100],
+        compact=request.GET.get("compact") == "1",
     )

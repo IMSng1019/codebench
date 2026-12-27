@@ -532,6 +532,7 @@ def session(request, pk):
                 "pinned": True,
                 "postponed_until": timezone.localdate() + timedelta(days=1),
                 "reason": f"赛后补题 · {row.name}",
+                "intent": "review" if ref in PROBLEMS else "problem",
             },
         )
     else:

@@ -7,6 +7,18 @@ from django.utils import timezone
 from core.models import Device
 
 
+def activity_counts(request):
+    """Background request traffic must not make an idle session permanent."""
+    if request.method == "GET":
+        return not (
+            request.path in ("/healthz", "/api/activity", "/api/runs/status", "/api/runs/admin")
+            or request.path.startswith("/api/contests/")
+            or request.path.startswith("/api/runs/")
+            and request.GET.get("progress") == "1"
+        )
+    return True
+
+
 class Headers:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -36,13 +48,15 @@ class DeviceGuard:
             device = Device.objects.filter(user=request.user, session_key=key).first()
             if not device:
                 logout(request)
-            elif device:
+            else:
                 if (
                     device.expires_at <= now
                     or (now - device.last_active).total_seconds() > settings.SESSION_IDLE_SECONDS
                 ):
                     device.delete()
                     logout(request)
-                elif now - device.last_active > timedelta(seconds=45):
+                elif activity_counts(request) and now - device.last_active > timedelta(
+                    seconds=min(45, settings.SESSION_IDLE_SECONDS / 4)
+                ):
                     Device.objects.filter(pk=device.pk).update(last_active=now)
         return self.get_response(request)

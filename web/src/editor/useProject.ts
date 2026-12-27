@@ -23,7 +23,7 @@ function makeView(s: Snapshot) {
       : s.targets.find((t) => t.role === 'main')?.entry || Object.keys(s.files)[0]
   return {
     active,
-    tabs: view.tabs?.filter((k) => k in s.files).length ? view.tabs.filter((k) => k in s.files) : [active],
+    tabs: Array.from(new Set([...(view.tabs || []).filter((k) => Object.hasOwn(s.files, k)), active])),
     positions: view.positions || {},
   }
 }
@@ -54,6 +54,22 @@ export function useProject(first: ProjectState) {
   const imported = useRef(false)
   const expired = useRef(false)
   const opening = useRef(0)
+  const viewTimer = useRef(0)
+  const saveView = useCallback(async () => {
+    const state = live.current
+    if (expired.current || counter.current || pending.current) return
+    await post('/workspaces/view', {
+      workspace: state.workspace,
+      version: state.version,
+      view: view.current,
+    })
+  }, [])
+  const positionChanged = useCallback(() => {
+    window.clearTimeout(viewTimer.current)
+    viewTimer.current = window.setTimeout(() => {
+      if (mounted.current && navigator.onLine) saveView().catch(() => {})
+    }, 1300)
+  }, [saveView])
   const [remote, setRemote] = useState<Snapshot>()
   const publish = (s: Snapshot) => {
     live.current = s
@@ -100,7 +116,10 @@ export function useProject(first: ProjectState) {
       await pending.current
       if (!counter.current && !recordView) return live.current.id
     }
-    if (!counter.current && !recordView) return live.current.id
+    if (!counter.current) {
+      if (recordView) await saveView()
+      if (!counter.current) return live.current.id
+    }
     window.clearTimeout(timer.current)
     const job = async () => {
       if (mounted.current) setSync('saving')
@@ -145,7 +164,7 @@ export function useProject(first: ProjectState) {
             expired.current = true
             setSync('conflict')
             inspectConflict().catch(fail)
-          } else if (e instanceof ApiError && e.status < 500) setSync('rejected')
+          } else if (e instanceof ApiError && e.status >= 400 && e.status < 500) setSync('rejected')
           else setSync('offline')
           setMessage(msg(e))
         }
@@ -206,6 +225,7 @@ export function useProject(first: ProjectState) {
       window.removeEventListener('online', retry)
       document.removeEventListener('visibilitychange', visibility)
       clearTimeout(timer.current)
+      clearTimeout(viewTimer.current)
       if (counter.current && !expired.current) void save().catch(fail)
       mounted.current = false
     }
@@ -262,6 +282,9 @@ export function useProject(first: ProjectState) {
     changeFile,
     add,
     dirty,
+    positionChanged,
+    isCurrent: (id: number) =>
+      mounted.current && !expired.current && !counter.current && !pending.current && live.current.id === id,
     remote,
     takeRemote,
     inspectConflict,

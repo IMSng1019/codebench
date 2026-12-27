@@ -13,3 +13,11 @@
 ## 开发循环
 
 优先打通可用路径，保持数据迁移向前兼容。新增权限、CAS、推荐、奖励、隐私、安全和编译边界必须有可重复的正常与失败测试。先在开发库执行迁移，运行相关测试，复查变更差异，再跑回归、类型检查和生产构建。触及界面时在实际浏览器验证笔记本、宽屏和窄屏。各阶段记录环境、命令、测试数量、缺口和修正，更新根目录文档，分主题本地提交。不要自动推送、部署、创建生产账号或提交密钥、数据库、外部仓库、构建产物。
+
+
+## 常用验收入口
+
+- Python 3.13，Windows 使用 `.venv/Scripts/python.exe`。正式数据库不用于测试。运行 `python manage.py check`、`python manage.py makemigrations --check --dry-run`、`python manage.py test` 和 `python -m curriculum`。
+- 在 web 目录执行 `npm ci`、`npm run build`、`npm test`、`npm run e2e`。UI 验收使用打包静态文件，修改源码后必须先重建。验收临时用户不属于日常开发库。保持 TypeScript 严格检查和 Prettier、Ruff 格式。
+- [隔离节点测试](docs/RUNNER_TESTS.md) 只在明确的独立测试 VM、测试证书和临时注册表运行。任何时间都不得直接在宿主运行用户提交。进入容器真实执行前必须具备全部隔离条件。没有真实模型时，只允许在测试进程替换上游，并在说明中写明边界。
+- 构建产物与成品镜像包在忽略目录。发行版本与锁文件一致，先核对 [安全复核](docs/SECURITY.md)、[验收结果](docs/ACCEPTANCE.md) 和 [运维手册](docs/DEPLOYMENT.md)。

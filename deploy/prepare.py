@@ -50,6 +50,8 @@ def fetch_caddy(offline):
         entry = archive.getmember("caddy")
         if not entry.isfile() or entry.size > 200 * 1024 * 1024:
             raise RuntimeError("Caddy 发布包结构错误。")
+        with archive.extractfile("LICENSE") as license_file:
+            (CACHE / "caddy-LICENSE").write_bytes(license_file.read())
         with archive.extractfile(entry) as src, (CACHE / "caddy").open("wb") as out:
             shutil.copyfileobj(src, out)
 
@@ -119,8 +121,9 @@ def stage():
             "deploy/health.py",
             "deploy/linux-amd64.lock",
             ".cache/caddy",
+            ".cache/caddy-LICENSE",
             "runner/__init__.py",
-            "runner/pki.py",
+            "runner/address.py",
             "runner/protocol.py",
             "runner/bundle.py",
             "runner/lesson.py",

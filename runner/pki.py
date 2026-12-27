@@ -1,20 +1,13 @@
 """Create a new mutual TLS trust domain. Run on an isolated administrator host."""
 
 import argparse
-import ipaddress
 import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-
-def private_ip(value):
-    address = ipaddress.IPv4Address(value)
-    networks = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
-    if not any(address in ipaddress.IPv4Network(net) for net in networks):
-        raise ValueError("必须指定内网或回环 IPv4 地址")
-    return str(address)
+from .address import private_ip
 
 
 def generate(destination, ip, binary="openssl", days=90):

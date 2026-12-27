@@ -6,7 +6,7 @@ import os
 import ssl
 from pathlib import Path
 
-from runner.pki import private_ip
+from runner.address import private_ip
 from runner.protocol import MAX_PAYLOAD, Invalid, Unavailable
 
 

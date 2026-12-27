@@ -80,6 +80,11 @@ def published_candidates(user, scope, subject):
     seen.update(
         Plan.objects.filter(user=user, kind="problem", done=False).values_list("ref", flat=True)
     )
+    seen.update(
+        Attempt.objects.filter(
+            user=user, external="AC", self_rating="independent", help_level__lt=2
+        ).values_list("problem_id", flat=True)
+    )
     skills = set(memory.related_skills(user, scope, subject))
     extensions = [r for r in EXTERNAL if r["id"] not in seen and skills.intersection(r["skills"])]
     if subject == "cooling":

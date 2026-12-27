@@ -6,6 +6,7 @@ from JSON submitted by a student. User-supplied marks are separate observations.
 
 from datetime import timedelta
 
+from django.contrib.auth.models import User
 from django.db import transaction
 from django.utils import timezone
 
@@ -31,7 +32,7 @@ def study_allowed(user):
 
 
 def guard_ai(user, kind, ref):
-    if not user.is_active:
+    if not user.is_active or not User.objects.filter(pk=user.pk, is_active=True).exists():
         raise Error("账号不可用。", 403, "disabled")
     study_allowed(user)
 
@@ -82,6 +83,13 @@ def current_attempt(user, ref, mode="practice"):
     )
     if new:
         exposure = Evidence.objects.filter(user=user, kind="exposure", ref=ref).first()
+        previous = (
+            Attempt.objects.filter(
+                user=user, problem_id=ref, finished_at__isnull=False, help_level__gte=2
+            )
+            .order_by("-finished_at")
+            .first()
+        )
         # A fresh retry on another day can be a recall, never a first encounter.
         if exposure and (
             mode != "independent" or timezone.localdate(exposure.created_at) >= timezone.localdate()
@@ -92,6 +100,18 @@ def current_attempt(user, ref, mode="practice"):
                     "source": exposure.detail.get("source", "讲解记录"),
                     "level": 5,
                     "at": exposure.created_at.isoformat(),
+                }
+            ]
+            attempt.save(update_fields=["help_level", "help_log"])
+        elif previous and (
+            mode != "independent" or timezone.localdate(previous.finished_at) == timezone.localdate()
+        ):
+            attempt.help_level = previous.help_level
+            attempt.help_log = [
+                {
+                    "source": "prior:" + str(previous.pk),
+                    "level": previous.help_level,
+                    "at": previous.finished_at.isoformat(),
                 }
             ]
             attempt.save(update_fields=["help_level", "help_log"])

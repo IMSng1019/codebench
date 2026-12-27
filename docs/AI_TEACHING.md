@@ -122,13 +122,15 @@ npm run e2e -- tutor.spec.ts
 
 ## 浏览器验收记录
 
-2026 年 12 月 28 日，Windows Edge 上运行 9 个 Playwright 场景。真实 Web 构建连接临时 Django 数据库和本机测试服务，响应内容由测试用的协议替身产生。下面的截图用于核对界面、授权与交互，不代表真实模型教学质量。
+2026 年 12 月 28 日，Windows Edge 上运行 11 个 Playwright 场景。真实 Web 构建连接临时 Django 数据库和本机测试服务，响应内容由测试用的协议替身产生。下面的截图用于核对界面、授权与交互，不代表真实模型教学质量。
 
 - [五步讲题、样例与行号回链](screenshots/teacher-five-steps.png) 和 [只改一处的修正版预览](screenshots/teacher-patch-preview.png) 均使用测试账号自己的快照。
 - [长期记忆页](screenshots/teacher-memory.png) 展示测试中手动输入并明确保存的偏好。[服务商、模型与授权配置](screenshots/teacher-setup.png) 展示临时引用名和无实际网络访问的测试地址。
 - 回归场景还覆盖切换协议、暂不使用记忆、撤回上下文、拦截模型图片及链接、停止与中断后续讲、禁用授权、剩余用量、关闭面板保留草稿、双页面版本冲突，以及个人档案下载与合并。
 
-并行测试不希望改动现有构建时，在 ¤web¤ 目录运行 ¤npm run build -- --outDir .cache/tutor-build¤，为测试进程设置 ¤CB_TUTOR_ISOLATED_BUILD=1¤，再运行 ¤npm run e2e -- tutor.spec.ts --output .cache/tutor-review¤。只在需要更新以上证据图时额外设置 ¤CB_TUTOR_SCREENSHOTS=1¤。这两个开关仅由测试脚本读取。
+新增的联调用例从真实 GNU++17 失败输出进入讲题，用户核对材料和模型后发起请求。测试替身只返回建议，实际修改预览、独立副本、复测和保存都走产品代码。修正后副本通过站内检测，旧稿不变，复盘记录为有提示完成。另一个用例延迟应用结果，验证期间新增的本地内容不会被覆盖。
+
+并行测试不希望改动现有构建时，在 `web` 目录运行 `npm exec -- vite build --outDir .cache/tutor-build`，为测试进程设置 `CB_TUTOR_ISOLATED_BUILD=1`，再运行 `npm run e2e -- tutor.spec.ts --output .cache/tutor-review`。只在需要更新以上证据图时额外设置 `CB_TUTOR_SCREENSHOTS=1`。要运行联合测试还需 [专用隔离节点](ACCEPTANCE.md) 和 `CB_E2E_RUNNER=1`。这些开关仅由测试脚本读取。
 
 ## 接入真实服务后的复核
 

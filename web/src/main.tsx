@@ -52,6 +52,7 @@ const nav = [
   ['review', '复盘', History],
 ] as const
 const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('cb-account')
+const activityChannel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('cb-activity')
 function route() {
   try {
     return (location.hash.slice(2) || 'today').split('/').map(decodeURIComponent)
@@ -93,6 +94,8 @@ function App() {
       boot()
     }
     const alert = (e: Event) => setNotice((e as CustomEvent).detail)
+    const reconnected = () => setNotice(undefined)
+    window.addEventListener('online', reconnected)
     window.addEventListener('cb:expired', clear)
     window.addEventListener('cb:flash', alert)
     window.addEventListener('pageshow', back)
@@ -100,6 +103,7 @@ function App() {
     return () => {
       window.removeEventListener('cb:expired', clear)
       window.removeEventListener('cb:flash', alert)
+      window.removeEventListener('online', reconnected)
       window.removeEventListener('pageshow', back)
       channel?.removeEventListener('message', other)
     }
@@ -171,11 +175,31 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
   const requestSequence = useRef(0)
   const navigation = useRef<string[] | null>(null)
   const activityOffset = useRef(0)
+  const runningContest = useRef<number | undefined>(undefined)
   const refreshActivity = useCallback(() => {
     const ticket = ++requestSequence.current
     api<Activity>('/activity')
-      .then((value) => {
+      .then(async (value) => {
         if (ticket !== requestSequence.current) return
+        const ended =
+          runningContest.current && !value.contest && route()[0] === 'work'
+            ? runningContest.current
+            : undefined
+        if (ended) {
+          try {
+            await guard.current?.(true)
+          } catch (error) {
+            fail(error)
+            return
+          }
+          if (ticket !== requestSequence.current) return
+          if (!navigation.current) {
+            history.replaceState(null, '', '#/contest/' + ended)
+            navigation.current = ['contest', String(ended)]
+            flash('本场已结束。截止后的改动单独标记为赛后补存。', 'info')
+          }
+        }
+        runningContest.current = value.contest?.id
         if (value.user !== initial.id) {
           window.dispatchEvent(new Event('cb:expired'))
           return
@@ -215,7 +239,17 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
   }, [])
   const blocked = !!(activity?.exam || activity?.contest)
   const catalog = useData<Catalog>(activity && !blocked ? '/catalog' : null)
-  const dashboard = useData<Dashboard>(activity && !blocked ? '/dashboard' : null, rev)
+  const needsRoute =
+    !['work', 'contest', 'notebook', 'memory', 'settings'].includes(name) &&
+    !(name === 'admin' && user.staff)
+  const dashboard = useData<Dashboard>(
+    activity && !blocked && needsRoute
+      ? name === 'review' || name === 'growth'
+        ? '/dashboard'
+        : '/dashboard?compact=1'
+      : null,
+    rev,
+  )
   const prevLevel = useRef<number>(0)
   useEffect(() => {
     const level = dashboard.data?.growth.level
@@ -266,7 +300,13 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
     media.addEventListener('change', next)
     window.addEventListener('click', hide)
     window.addEventListener('hashchange', navigate)
-    window.addEventListener('cb:activity', refreshActivity)
+    // Only a signal crosses tabs. Each recipient revalidates its own session on the server.
+    const announce = () => {
+      activityChannel?.postMessage('changed')
+      refreshActivity()
+    }
+    activityChannel?.addEventListener('message', refreshActivity)
+    window.addEventListener('cb:activity', announce)
     window.addEventListener('cb:refresh', reload)
     window.addEventListener('cb:guard', flush)
     window.addEventListener('focus', refreshActivity)
@@ -277,7 +317,8 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
       media.removeEventListener('change', next)
       window.removeEventListener('click', hide)
       window.removeEventListener('hashchange', navigate)
-      window.removeEventListener('cb:activity', refreshActivity)
+      activityChannel?.removeEventListener('message', refreshActivity)
+      window.removeEventListener('cb:activity', announce)
       window.removeEventListener('cb:refresh', reload)
       window.removeEventListener('cb:guard', flush)
       window.removeEventListener('focus', refreshActivity)

@@ -43,12 +43,42 @@ test('从仅 GNU++17 开始，选装语言、运行并切回原稿', async ({ pa
     await enterCode(page, cpp)
     const language = page.getByLabel('工作区语言')
     const runButton = page.locator('.program-bar .primary')
+    // Hold the language response while the student keeps typing into GNU++17.
+    let resume!: () => void
+    const resumed = new Promise<void>((ok) => {
+      resume = ok
+    })
+    let reached!: () => void
+    const intercepted = new Promise<void>((ok) => {
+      reached = ok
+    })
+    await page.route(
+      '**/api/workspaces/open',
+      async (route) => {
+        const response = await route.fetch()
+        reached()
+        await resumed
+        await route.fulfill({ response })
+      },
+      { times: 1 },
+    )
+    await language.selectOption('cpp20')
+    await intercepted
+    const input = page.locator('.monaco-editor').first().getByRole('textbox')
+    await input.focus()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.insertText('// kept during switch')
+    resume()
+    await expect(language).toHaveValue('cpp20')
     for (const id of ['cpp20', 'python3', 'cpp17']) {
       await language.selectOption(id)
       await expect(language).toHaveValue(id)
       if (id !== 'cpp17')
         await enterCode(page, id === 'cpp20' ? cpp.replace('long long x;', 'long long x = 0;') : py)
-      else await expect(page.locator('.view-lines')).toContainText('std::cin')
+      else {
+        await expect(page.locator('.view-lines')).toContainText('std::cin')
+        await expect(page.locator('.view-lines')).toContainText('kept during switch')
+      }
       const panel = page.locator('.cb-runs')
       await btn(panel, '自定义').click()
       await btn(panel, '新建').click()

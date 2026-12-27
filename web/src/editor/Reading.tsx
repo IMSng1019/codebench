@@ -519,7 +519,7 @@ export function Reading({
                 onPatched={(id) =>
                   api<import('../types').Snapshot>('/snapshots/' + id)
                     .then(async (snap) => {
-                      if (c.live.current.id !== s.id || c.sync !== 'synced') {
+                      if (!c.isCurrent(s.id) || c.live.current.files !== s.files) {
                         flash('草稿已更新，请打开版本历史比较。', 'info')
                         return
                       }

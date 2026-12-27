@@ -203,11 +203,9 @@ def project(records, checks, manual, visits, today, intervals=DEFAULT_INTERVALS,
         independent = [r for r in rows if r["status"] == "independent" and r["verified"]]
         ids = {r["ref"] for r in independent}
         explained = any("explain" in r["dimensions"] for r in independent)
-        delayed = any(
-            earlier["date"] < later["date"] and later["mode"] == "independent"
-            for earlier in rows
-            if earlier["status"] in PASS
-            for later in independent
+        earliest = min((r["date"] for r in rows if r["status"] in PASS), default=None)
+        delayed = bool(
+            earliest and any(r["mode"] == "independent" and r["date"] > earliest for r in independent)
         )
         transferred = any(novel_transfer(r) for r in independent)
         status = "未学"
@@ -221,7 +219,17 @@ def project(records, checks, manual, visits, today, intervals=DEFAULT_INTERVALS,
             status = "已掌握"
         if key in manual:
             status = manual[key]
-        dims = Counter(d for r in independent for d in r["dimensions"])
+        dims = Counter()
+        for entry in independent:
+            dimensions = set(entry["dimensions"])
+            item = PROBLEMS.get(entry["ref"], {})
+            if item.get("kind") == "code" and key == item["lesson"]:
+                dimensions.add("implement")
+            if novel_transfer(entry):
+                dimensions.update(("transfer", "method"))
+            else:
+                dimensions.discard("transfer")
+            dims.update(dimensions)
         due = any(dates[ref]["ready"] for ref in {r["ref"] for r in rows} if ref in dates)
         graph[key] = {
             "status": status,

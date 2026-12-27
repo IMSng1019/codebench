@@ -26,6 +26,7 @@ import { Badge, dateTime, Empty, fail, flash, go, Heading, Modal, Query, study, 
 import { beginCheck, lessonName, useSite } from './site'
 import type { Skill } from './types'
 import { Teacher } from './tutor'
+import { GoalReport } from './GoalReport'
 import './map.css'
 
 export function statusTone(status: string) {
@@ -79,7 +80,7 @@ export function layout(items: Skill[], focus: string, compact: boolean) {
       }),
     )
   }
-  return { positions, height, width: Math.max(...columns.keys(), 1) * colGap + 261 }
+  return { positions, height, width: Math.max(...columns.keys(), compact ? 2 : 1) * colGap + 261 }
 }
 
 function Graph({
@@ -152,7 +153,14 @@ function Graph({
           <div className="map-canvas" style={{ width, height, transform: 'scale(' + zoom + ')' }}>
             <svg width={width} height={height}>
               {items.flatMap((child) =>
-                child.prerequisites.map((id) => {
+                (compact
+                  ? positions.get(child.id)!.x > positions.get(selected)!.x
+                    ? [selected]
+                    : child.id === selected
+                      ? child.prerequisites
+                      : []
+                  : child.prerequisites
+                ).map((id) => {
                   const p = positions.get(id),
                     q = positions.get(child.id)!
                   if (!p) return null
@@ -173,12 +181,17 @@ function Graph({
                     q.x +
                     ' ' +
                     (q.y + 33)
-                  const reason =
-                    lessonName(catalog, id) +
-                    ' 是「' +
-                    child.title +
-                    '」的先修。先检查是否能处理这一步，再看 ' +
-                    child.scope
+                  const suggested = !child.prerequisites.includes(id)
+                  const reason = suggested
+                    ? '这是一条建议路线。' +
+                      (dashboard!.tasks.find((t) => t.skill === child.id)?.reason ||
+                        '同章还有一项可以迁移的技能。') +
+                      ' 你可以直接选其他章节。'
+                    : lessonName(catalog, id) +
+                      ' 是「' +
+                      child.title +
+                      '」的先修。先检查是否能处理这一步，再看 ' +
+                      child.scope
                   return (
                     <g
                       key={child.id + id}
@@ -193,7 +206,11 @@ function Graph({
                     >
                       <title>{reason}</title>
                       <path d={path} stroke="transparent" strokeWidth="18" fill="none" />
-                      <path d={path} className="wire-visible" />
+                      <path
+                        d={path}
+                        className="wire-visible"
+                        strokeDasharray={suggested ? '5 4' : undefined}
+                      />
                       <circle cx={q.x - 3} cy={q.y + 33} r="3" />
                     </g>
                   )
@@ -368,15 +385,30 @@ export function SkillMap({ initial }: { initial?: string }) {
   const [asking, ask] = useState(false)
   const active = lessons.find((item) => item.id === selected) || lessons[0]
   const results = lessons.filter((n) =>
-    [n.title, n.chapter, n.id, n.guided, ...n.variants, ...n.keywords]
+    [
+      n.title,
+      n.chapter,
+      n.id,
+      n.guided,
+      d.problemNames[n.guided],
+      ...n.variants,
+      ...n.variants.map((k) => d.problemNames[k]),
+      ...n.keywords,
+    ]
       .join(' ')
       .toLowerCase()
       .includes(query.toLowerCase().trim()),
   )
   const children = lessons.filter((s) => s.prerequisites.includes(active.id))
-  const next = [
-    ...children.sort((a, b) => Number(d.skills[b.id].due) - Number(d.skills[a.id].due)).slice(0, 4),
-  ]
+  const proposed = d.tasks.map((t) => lessons.find((l) => l.id === t.skill)).filter((l): l is Skill => !!l)
+  const compare = (a: Skill, b: Skill) => Number(d.skills[b.id].due) - Number(d.skills[a.id].due)
+  const sameChapter = lessons.filter(
+    (l) => l.chapter === active.chapter && d.skills[l.id].status !== '已掌握',
+  )
+  const choices = [...children.sort(compare), ...proposed, ...sameChapter]
+  const next = Array.from(
+    new Set(choices.filter((l) => l.id !== active.id && !active.prerequisites.includes(l.id))),
+  ).slice(0, Math.min(4, Math.max(2, children.length)))
   const show =
     mode === 'personal'
       ? [...active.prerequisites.map((id) => lessons.find((s) => s.id === id)!), active, ...next]
@@ -498,6 +530,13 @@ export function SkillMap({ initial }: { initial?: string }) {
         </section>
         <InspectSkill item={active} choose={choose} />
       </div>
+      <GoalReport
+        onSelect={(id) => {
+          choose(id)
+          change('personal')
+          window.scrollTo(0, 0)
+        }}
+      />
       <section className="card map-directions stack">
         <h2>根据最近的表现</h2>
         <div className="row wrap">
@@ -660,13 +699,11 @@ export function GrowthPage() {
             {!d.challenge.length && <Empty>新变式已用完，先看看待复习内容。</Empty>}
           </div>
           <div className="card stack">
-            <h2>经验规则</h2>
-            {[
-              ['首次通过理解检查', '5'],
-              ['首次独立完成', '10'],
-              ['按期无提示重做', '5'],
-              ['修复并验证合法反例', '5'],
-            ].map(([t, v]) => (
+            <div className="between">
+              <h2>经验规则</h2>
+              <Badge>版本 {g.rules.version}</Badge>
+            </div>
+            {g.rules.items.map(({ label: t, points: v }) => (
               <div className="between" key={t}>
                 <span className="muted">{t}</span>
                 <strong>+{v}</strong>

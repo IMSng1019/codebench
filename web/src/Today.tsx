@@ -83,7 +83,9 @@ export function Today() {
   const [detail, setDetail] = useState(false)
   const alt = useData<Dashboard>(
     skip.length
-      ? '/dashboard?minutes=' + user.minutes + skip.map((r) => '&skip=' + encodeURIComponent(r)).join('')
+      ? '/dashboard?compact=1&minutes=' +
+          user.minutes +
+          skip.map((r) => '&skip=' + encodeURIComponent(r)).join('')
       : null,
   )
   const d = dashboard!
@@ -141,6 +143,18 @@ export function Today() {
           </div>
         </div>
       </div>
+      {d.goalComplete && (
+        <div className="card between wrap" style={{ marginBottom: 18 }}>
+          <div>
+            <strong>{d.verifiedGoal ? '阶段目标已达成' : '目标下的技能均已标为掌握'}</strong>
+            <p className="muted">查看证据、复习安排与下一阶段选择。</p>
+          </div>
+          <button className="primary" onClick={() => go('map')}>
+            阶段回顾
+            <ArrowRight />
+          </button>
+        </div>
+      )}
       <div className="today-grid">
         <div className="today-left">
           {task ? (

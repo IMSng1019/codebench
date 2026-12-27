@@ -2,11 +2,11 @@ import json
 import unittest
 from unittest.mock import patch
 
+from runner.address import private_ip
 from runner.bundle import bundle
 from runner.comparison import difference, frame, groups, locations
 from runner.lesson import enumerate_cooling, lessons
 from runner.manager import Manager
-from runner.pki import private_ip
 from runner.protocol import (
     Invalid,
     Unavailable,

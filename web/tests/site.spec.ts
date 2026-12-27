@@ -175,3 +175,169 @@ test('独立检测确认求助，保留此前草稿与尝试', async ({ page, si
   await expect(page.locator('.record-list')).toContainText('已转练习')
   await expect(page.locator('.record-list')).toContainText('进行中')
 })
+
+test('复制只写剪贴板，原题只发起无参数无来源的 GET，禁止任何 OJ 代交', async ({ page, site }) => {
+  const outgoing: { url: string; method: string; referer?: string; body: string | null }[] = []
+  await page
+    .context()
+    .grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(site.base).origin })
+  await page.context().route('**/*', async (route) => {
+    const request = route.request()
+    if (!request.url().startsWith('http') || request.url().startsWith(site.base)) return route.continue()
+    outgoing.push({
+      url: request.url(),
+      method: request.method(),
+      referer: request.headers().referer,
+      body: request.postData(),
+    })
+    // Never contact an external judge during browser acceptance.
+    await route.abort()
+  })
+  await signIn(page, site)
+  await page.goto(site.base + '#/work/474%2FB')
+  const answer = '// source must stay at home\nint main(){}\n'
+  await enterCode(page, answer)
+  await btn(page, '复制代码').click()
+  expect((await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r', '')).toBe(answer)
+  expect(outgoing).toEqual([])
+  await page.locator('.project-actions').getByRole('link', { name: '打开原题' }).click()
+  await expect.poll(() => outgoing.length).toBe(1)
+  expect(outgoing[0]).toEqual({
+    url: 'https://codeforces.com/problemset/problem/474/B',
+    method: 'GET',
+    referer: undefined,
+    body: null,
+  })
+})
+
+test('修改经验规则只影响新事件，保留已学技能，固定诊断和目标切换均可见', async ({ page, site }) => {
+  await signIn(page, site)
+  await page.goto(site.base + '#/lesson/prefix')
+  const grade = async () => {
+    await page.locator('.question button').filter({ hasText: '空和' }).click()
+    await btn(page, '检查答案').click()
+    await expect(page.locator('.question')).toContainText('回答正确')
+  }
+  await grade()
+  await page.goto(site.base + '#/admin/rewards')
+  await page.getByLabel('通过理解检查').fill('9')
+  await btn(page, '保存新规则').click()
+  await expect(page.locator('.card')).toContainText('版本 2')
+  await page.goto(site.base + '#/lesson/prefix')
+  await grade()
+  await page.goto(site.base + '#/growth')
+  await expect(page.locator('.level-card')).toContainText('5 XP')
+  await expect(page.locator('.score-row')).toHaveCount(1)
+  await page.goto(site.base + '#/settings')
+  await page.getByLabel('学习目标').selectOption('fundamentals')
+  await btn(page, '保存设置').click()
+  await expect(page.locator('.flash')).toContainText('设置已同步')
+  await page.goto(site.base + '#/map/prefix')
+  await expect(page.locator('.page-title')).toContainText('夯实实现基础')
+  await expect(page.locator('.skill-inspect h2')).toHaveText('前缀和')
+  await btn(page, '全部知识').click()
+  await expect(page.locator('.map-node')).toHaveCount(54)
+  await btn(page, '按章节').click()
+  await expect(page.locator('.chapter-grid')).toContainText('动态规划')
+})
+
+test('只恢复一个目录，保留另一文件的新内容与逐文件光标', async ({ page, site }) => {
+  await signIn(page, site)
+  await openLibrary(page, site.base)
+  await btn(page, '文件树').click()
+  await btn(page, '新建文件').click()
+  await page.getByLabel('工作区相对路径').fill('inc/header.hpp')
+  await btn(page, '确认保存').click()
+  await expect(page.locator('.editor-tab.current')).toContainText('header.hpp')
+  await enterCode(page, '#pragma once\nconst int value=17;\n')
+  const saved = Number((await page.locator('.sync-state .mono').innerText()).slice(1))
+  await btn(page.locator('.file-tree'), 'main.cpp').click()
+  await enterCode(page, '// new version of main\nint main(){}\n')
+  await btn(page, 'inc 操作').click()
+  await btn(page, '移除文件或目录').click()
+  await btn(page, '确认移除').click()
+  await expect(page.locator('.file-tree')).not.toContainText('header.hpp')
+  await expect(page.locator('.sync-state')).toContainText('已同步')
+  await btn(page, '版本历史').click()
+  const dialog = page.getByRole('dialog')
+  const options = dialog.getByLabel('选择历史版本').locator('option')
+  const old = options.filter({ hasText: 'v' + saved + ' · ' }).first()
+  await dialog.getByLabel('选择历史版本').selectOption((await old.getAttribute('value')) || '')
+  await dialog.getByText('只恢复选中的文件或目录').click()
+  await dialog.getByLabel('inc/', { exact: true }).check()
+  await btn(dialog, '恢复所选 1 项').click()
+  await expect(page.locator('.file-tree')).toContainText('header.hpp')
+  await expect(page.locator('.view-lines')).toContainText('new version of main')
+  await btn(page.locator('.file-tree'), 'header.hpp').click()
+  await expect(page.locator('.view-lines')).toContainText('value=17')
+  await page.locator('.monaco-editor').first().getByRole('textbox').focus()
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowRight')
+  await expect(page.locator('.status-line')).toContainText('行 2，列 2')
+  const pos = page.waitForResponse(
+    (r) =>
+      r.url().endsWith('/api/workspaces/view') &&
+      r.request().postDataJSON().view.active === 'inc/header.hpp',
+  )
+  await pos
+  await page.reload()
+  await expect(page.locator('.editor-tab.current')).toContainText('header.hpp')
+  await expect(page.locator('.status-line')).toContainText('行 2，列 2')
+})
+
+test('同一浏览器其他标签页开始正式比赛时立即移除老师与旧稿', async ({ page, site }) => {
+  await signIn(page, site)
+  await openLibrary(page, site.base)
+  await btn(page, 'AI 老师').click()
+  await expect(page.locator('.teacher-body')).toBeVisible()
+  const other = await page.context().newPage()
+  await other.goto(site.base + '#/contest')
+  await btn(other, '正式比赛').click()
+  await other
+    .locator('.problem-picker')
+    .getByRole('button', { name: /图书馆的借还记录/ })
+    .click()
+  await btn(other, '开始计时').click()
+  await expect(page.locator('.restricted')).toBeVisible({ timeout: 4000 })
+  await expect(page.locator('.teacher-body')).toHaveCount(0)
+  await expect(page.locator('.read-tabs')).not.toContainText('AI 老师')
+  await expect(page.locator('.monaco-editor').first()).toBeVisible()
+  await other.close()
+})
+
+test('编辑器资源离线时切到纯文本，保存的代码可由 Monaco 重开', async ({ page, site }) => {
+  await page.route('**/assets/CodeEditor-*.js', (route) => route.abort())
+  await signIn(page, site)
+  await page.goto(site.base + '#/work/library')
+  const input = page.getByLabel('基础文本编辑', { exact: true })
+  await expect(input).toBeVisible()
+  await input.fill('int main(){ return 93; }')
+  await expect(page.locator('.sync-state')).toContainText('v2')
+  await page.unroute('**/assets/CodeEditor-*.js')
+  await page.reload()
+  await expect(page.locator('.view-lines')).toContainText('return 93')
+})
+
+test('跨设备继续与跨账号切换不泄露前一个学生的内容', async ({ page, site }) => {
+  await signIn(page, site)
+  await page.goto(site.base + '#/admin')
+  await btn(page, '签发邀请').click()
+  await btn(page, '生成邀请码').click()
+  const token = await page.locator('dialog code').innerText()
+  await btn(page, '关闭').click()
+  await openLibrary(page, site.base)
+  await enterCode(page, '// owner private note\nint main(){}\n')
+  const tab = await page.context().newPage()
+  await tab.goto(site.base + '#/today')
+  await btn(tab, '个人菜单').click()
+  await btn(tab, '退出登录').click()
+  await expect(page.locator('#username')).toBeVisible()
+  await fillStudent(tab, site.base, token, 'xiaowen', randomUUID())
+  await expect(page.locator('.person')).toContainText('xiaowen')
+  await page.goBack()
+  await openLibrary(page, site.base)
+  await expect(page.locator('.view-lines')).not.toContainText('owner private note')
+  await expect(page.locator('.sync-state')).toContainText('v1')
+  await tab.close()
+})

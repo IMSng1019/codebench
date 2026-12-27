@@ -40,6 +40,8 @@
 - 表格请求若在计时结束后才到达，并且版本仍匹配，可作为「赛后补记」独立保存，不回填原交接字段，也不改变已冻结的时长、时间轴或分数。原稿副本只取所属用户、原比赛、对应题号且截止时间内已保存的快照。
 - 本模块复用现有 `Contest`、`ContestEvent`、`Workspace`、`Snapshot` 与 `Plan`。队列和机时从事件重算。只有用户明确选择的手记事件进入计分，其他事件一律不计。资料索引仅返回标题、关联、版本、声明依赖与验证状态，禁止把源文件、笔记正文或样例拼入索引。
 
+本机验收截图包括 [时间轴](screenshots/contest-timeline.png)、[交接与检查表](screenshots/contest-handoff.png) 和 [窄屏](screenshots/contest-narrow.png)。
+
 ## 测试与复现
 
 在仓库根目录使用项目 Python 环境运行后端测试。

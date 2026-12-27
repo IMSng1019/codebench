@@ -28,13 +28,23 @@ export async function api<T = any>(path: string, options: RequestInit = {}): Pro
     headers.set('X-CSRFToken', csrf())
     if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   }
+  const requestActor = actor
   const response = await fetch('/api' + path, {
     ...options,
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
     headers,
+  }).catch((e) => {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e
+    throw new ApiError(
+      navigator.onLine ? '暂时无法连接站点，请检查连接后重试。' : '目前离线，联网后可继续同步。',
+      0,
+      'network',
+    )
   })
+  if (requestActor !== actor && !path.startsWith('/auth/') && path !== '/session')
+    throw new ApiError('账号已切换。', 401, 'switched')
   if (response.status === 204) return undefined as T
   const result = await response.json().catch(() => null)
   if (!response.ok || result == null) {

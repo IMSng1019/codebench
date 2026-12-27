@@ -19,6 +19,7 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 class LocalServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
+    request_queue_size = 128
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -71,8 +72,12 @@ def serve():
     if settings.configured or os.environ.get("CB_ENV") == "production":
         raise RuntimeError("只可在独立测试进程使用")
     with tempfile.TemporaryDirectory(prefix="codebench-ai-browser-") as temp:
+        runner = os.environ.get("CB_E2E_RUNNER") == "1" and "--with-runner" in sys.argv
+        keep = (
+            {"CB_RUNNER_IP", "CB_RUNNER_TLS", "CB_RUNNER_PORT", "CB_MANAGER_PORT"} if runner else set()
+        )
         for name in tuple(os.environ):
-            if name.startswith("CB_"):
+            if name.startswith("CB_") and name not in keep:
                 del os.environ[name]
         os.environ.update(
             DJANGO_SETTINGS_MODULE="codebench.settings",
@@ -138,8 +143,11 @@ def serve():
             attempt=current_attempt(owner, "cooling"),
             **project,
         )
+        from core.tests.live_runner import dispatching
+
         app = get_wsgi_application()
         with (
+            dispatching(runner),
             patch("tutor.network.ProviderCall.events", fixture_response),
             patch("tutor.network.resolve", side_effect=AssertionError("测试不能连接外部服务")),
             make_server(

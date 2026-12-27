@@ -104,6 +104,17 @@ class AccountTest(TestCase):
             send(self.other, "auth/login", username=user.username, password=PW + "1").status_code, 401
         )
 
+    def test_background_poll_does_not_keep_an_idle_device_alive(self):
+        prior = timezone.now() - timedelta(minutes=25)
+        Device.objects.filter(user=self.admin).update(last_active=prior)
+        self.assertEqual(self.client.get("/api/activity").status_code, 200)
+        self.assertEqual(self.client.get("/api/runs/status").status_code, 200)
+        self.assertEqual(Device.objects.get(user=self.admin).last_active, prior)
+        self.client.get("/api/dashboard")
+        self.assertGreater(Device.objects.get(user=self.admin).last_active, prior)
+        Device.objects.filter(user=self.admin).update(last_active=timezone.now() - timedelta(hours=5))
+        self.assertEqual(self.client.get("/api/activity").status_code, 401)
+
     def test_idle_and_absolute(self):
         for field in ["last_active", "expires_at"]:
             self.client.force_login(self.admin)

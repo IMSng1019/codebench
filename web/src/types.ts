@@ -187,7 +187,9 @@ export type Progress = {
   dimensions: Record<string, number>
   gap: string
 }
+export type GrowthRules = { version: number; items: { id: string; label: string; points: number }[] }
 export type Growth = {
+  rules: GrowthRules
   xp: number
   level: number
   perLevel: number
@@ -220,6 +222,9 @@ export type Dashboard = {
   skills: Record<string, Progress>
   growth: Growth
   goalIds: string[]
+  goalComplete: boolean
+  verifiedGoal: boolean
+  nextGoal: string
   records: Attempt[]
   reviews: {
     ref: string

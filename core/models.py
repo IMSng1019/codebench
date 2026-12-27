@@ -218,6 +218,15 @@ class Evidence(Owned):
         constraints = [models.UniqueConstraint(fields=["user", "key"], name="fact_once")]
 
 
+class RewardRules(models.Model):
+    """Append-only site-wide tariff. Past events keep their original amount."""
+
+    version = models.PositiveIntegerField(primary_key=True)
+    amounts = models.JSONField()
+    created_at = models.DateTimeField(default=timezone.now)
+    author = models.ForeignKey(USER, on_delete=models.PROTECT)
+
+
 class Reward(Owned):
     event = models.CharField(max_length=320)
     rule = models.CharField(max_length=36)

@@ -329,11 +329,16 @@ export function Compare({ before, after }: { before: Snapshot; after: Snapshot }
   const keys = [...new Set([...Object.keys(before.files), ...Object.keys(after.files)])]
   const changed = keys.filter((k) => before.files[k] !== after.files[k])
   const [which, pick] = useState('')
-  const file = changed.includes(which) ? which : changed[0] || keys[0]
-  const delta = diffLines(before.files[file] || '', after.files[file] || '', {
-    timeout: 80,
-    maxEditLength: 10000,
-  })
+  const file = keys.includes(which) ? which : changed[0] || keys[0]
+  // A multi-megabyte stress file can otherwise render thousands of
+  // spans and freeze the editor. Full versions remain downloadable.
+  const tooLarge = Math.max(before.files[file]?.length || 0, after.files[file]?.length || 0) > 400000
+  const delta = tooLarge
+    ? undefined
+    : diffLines(before.files[file] || '', after.files[file] || '', {
+        timeout: 80,
+        maxEditLength: 10000,
+      })
   return (
     <div className="stack tight">
       <div className="row wrap">
@@ -369,18 +374,22 @@ export function Compare({ before, after }: { before: Snapshot; after: Snapshot }
 
 function HistoryPicker({ c, close }: { c: ProjectController; close: () => void }) {
   const here = c.data.snapshot
+  const [before, turn] = useState<number>()
+  const [paths, choose] = useState<string[]>([])
   const { data, error } = useData<{
     versions: { id: number; version: number; reason: string; created_at: string }[]
-  }>('/workspaces/' + here.workspace + '/versions')
+    more: boolean
+  }>('/workspaces/' + here.workspace + '/versions' + (before ? '?before=' + before : ''))
   const [id, pick] = useState(0)
   const { data: old, error: issue } = useData<Snapshot>(id ? '/snapshots/' + id : null)
-  async function restore() {
+  async function restore(partial = false) {
     if (!old) return
     await c.save()
     const snap = await post<Snapshot>('/workspaces/restore', {
       workspace: here.workspace,
       version: c.live.current.version,
       snapshot: old.id,
+      paths: partial ? paths : undefined,
     })
     c.replace({ ...c.data, snapshot: snap })
     close()
@@ -389,7 +398,40 @@ function HistoryPicker({ c, close }: { c: ProjectController; close: () => void }
   if (!data) return <Load error={error} />
   return (
     <div className="stack">
-      <select aria-label="选择历史版本" value={id} onChange={(e) => pick(+e.target.value)}>
+      {(before || data.more) && (
+        <div className="between">
+          <button
+            type="button"
+            disabled={!before}
+            onClick={() => {
+              turn(undefined)
+              pick(0)
+              choose([])
+            }}
+          >
+            最新版本
+          </button>
+          <button
+            type="button"
+            disabled={!data.more}
+            onClick={() => {
+              turn(data.versions.at(-1)?.version)
+              pick(0)
+              choose([])
+            }}
+          >
+            更早的版本
+          </button>
+        </div>
+      )}
+      <select
+        aria-label="选择历史版本"
+        value={id}
+        onChange={(e) => {
+          pick(+e.target.value)
+          choose([])
+        }}
+      >
         <option value={0}>选择一个版本，与当前编辑内容比较</option>
         {data.versions.map((row) => (
           <option value={row.id} key={row.id}>
@@ -401,6 +443,23 @@ function HistoryPicker({ c, close }: { c: ProjectController; close: () => void }
         (old ? (
           <>
             <Compare before={old} after={here} />
+            <details>
+              <summary>只恢复选中的文件或目录</summary>
+              <div className="stack tight">
+                <p className="muted">仅替换所选路径下的同名文件。当前运行目标、自测用例与其他文件保留。</p>
+                {[...directories(old), ...Object.keys(old.files)].map((name) => (
+                  <Toggle
+                    key={name}
+                    label={Object.hasOwn(old.files, name) ? name : name + '/'}
+                    value={paths.includes(name)}
+                    onChange={(on) => choose(on ? [...paths, name] : paths.filter((p) => p !== name))}
+                  />
+                ))}
+                <button disabled={!paths.length} onClick={() => restore(true).catch(fail)}>
+                  恢复所选 {paths.length} 项
+                </button>
+              </div>
+            </details>
             <div className="row wrap">
               <button
                 onClick={() =>

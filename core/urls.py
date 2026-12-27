@@ -3,6 +3,7 @@ from django.urls import path
 from . import archive, auth, contests, diagnostics, learning, personal, problems, workspaces
 
 urlpatterns = [
+    path("admin/rewards", learning.change_rewards),
     path("diagnose", diagnostics.diagnose),
     path("help/context", learning.context_help),
     path("archive/export", archive.export_archive),
@@ -28,6 +29,7 @@ urlpatterns = [
     path("workspaces", workspaces.recent),
     path("workspaces/open", workspaces.open_project),
     path("workspaces/save", workspaces.save),
+    path("workspaces/view", workspaces.save_view),
     path("workspaces/<int:workspace>/versions", workspaces.versions),
     path("workspaces/restore", workspaces.restore),
     path("workspaces/zip", workspaces.import_zip),

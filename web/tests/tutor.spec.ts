@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { btn, waitRun } from './fixture'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -17,10 +18,11 @@ async function evidence(page: Page, name: string) {
 // The only test double is the upstream model stream in the isolated Python process.
 // All account, consent, quota, history, editor and memory requests use normal Django routes.
 const test = base.extend<{ fixture: LocalSite }>({
-  fixture: async ({}, use) => {
+  fixture: async ({}, use, info) => {
     const root = resolve(process.cwd(), '..')
     const bin = join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
     const args = ['-m', 'tutor.tests.browser_server']
+    if (info.title.includes('真实失败用例')) args.push('--with-runner')
     if (process.env.CB_TUTOR_ISOLATED_BUILD === '1') args.push('--isolated-build')
     const child = spawn(existsSync(bin) ? bin : 'python', args, {
       cwd: root,
@@ -294,4 +296,92 @@ test('两个页面编辑同一提问，不静默覆盖新版本', async ({ page,
   await remote.getByRole('button', { name: '会话', exact: true }).click()
   await expect(remote.locator('.ai-thread-list button')).toHaveCount(2)
   await second.close()
+})
+
+test('真实失败用例经预览授权，五步讲解后只在副本复测', async ({ page, fixture }) => {
+  test.skip(process.env.CB_E2E_RUNNER !== '1', '需要本机专用隔离节点')
+  test.setTimeout(110000)
+  page.setDefaultTimeout(18000)
+  await login(page, fixture)
+  await page.goto(fixture.url + '#/work/cooling')
+  const sample = page.locator('.program-bar .primary')
+  const failed = await waitRun(page, sample)
+  expect(failed.verdict).toBe('WA')
+  const head = await (await page.request.get(fixture.url + 'api/snapshots/' + failed.snapshot)).json()
+  expect(head.files['main.cpp']).toContain('s[r] - s[l-1]')
+  await btn(page.locator('.cb-runs'), '问 AI 老师').click()
+  const tutor = page.locator('.ai-teacher').first()
+  await expect(tutor.getByLabel('教学模型')).toContainText('本机协议测试')
+  await btn(tutor, '返回').click()
+  await tutor.getByLabel('向 AI 老师提问').fill('结合这次实际失败解释边界，只改必须的一处。')
+  await btn(tutor, '用我的代码讲题').click()
+  await tutor.getByRole('checkbox', { name: 'main.cpp', exact: true }).check()
+  const result = tutor.getByRole('checkbox', { name: /· v1/ }).first()
+  await result.check()
+  await btn(tutor, '预览发送内容').click()
+  await expect(tutor.locator('.ai-confirm')).toContainText('本站自测')
+  await expect(tutor.locator('.ai-confirm')).toContainText('WA')
+  await btn(tutor, '确认发送').click()
+  await expect(tutor.locator('.ai-five > details')).toHaveCount(5)
+  const patch = tutor.locator('.ai-patch').first()
+  await patch.getByRole('checkbox').check()
+  await btn(patch, '查看修正版全文').click()
+  page.once('dialog', (d) => d.accept())
+  await btn(patch, '在副本上测试').click()
+  await expect(page).toHaveURL(/#\/work\/w\d+$/)
+  await expect(tutor).toHaveCount(0)
+  const passed = await waitRun(page, btn(page, '站内检测'))
+  expect(passed.verdict).toBe('PASS')
+  const copy = await (await page.request.get(fixture.url + 'api/snapshots/' + passed.snapshot)).json()
+  expect(copy.workspace).not.toBe(head.workspace)
+  expect(copy.files['main.cpp']).toBe(head.files['main.cpp'].replace('s[r] - s[l-1]', 's[r] - s[l]'))
+  const original = await (await page.request.get(fixture.url + 'api/snapshots/' + failed.snapshot)).json()
+  expect(original.files).toEqual(head.files)
+  await page.locator('.finish-action').click()
+  await expect(page.getByRole('dialog')).toContainText('已采纳修正')
+  await btn(page, '保存复盘').click()
+  await expect(page.locator('.record-card')).toContainText('有提示完成')
+  await page.goto(fixture.url + '#/growth')
+  await expect(page.locator('.level-card')).toContainText('0 XP')
+})
+
+test('应用响应被延迟时新增的修改不被 AI 覆盖', async ({ page, fixture }) => {
+  await login(page, fixture)
+  const panel = await openTeacher(page, fixture)
+  await panel.getByLabel('向 AI 老师提问').fill('请保留原变量。')
+  await btn(panel, '用我的代码讲题').click()
+  await panel.getByRole('checkbox', { name: 'main.cpp', exact: true }).check()
+  await btn(panel, '预览发送内容').click()
+  await btn(panel, '确认发送').click()
+  const patch = panel.locator('.ai-patch').first()
+  await patch.getByRole('checkbox').check()
+  await btn(patch, '查看修正版全文').click()
+  let send!: () => void, arrived!: () => void
+  const release = new Promise<void>((done) => {
+    send = done
+  })
+  const stored = new Promise<void>((done) => {
+    arrived = done
+  })
+  await page.route(
+    '**/api/tutor/turns/*',
+    async (route) => {
+      const response = await route.fetch()
+      arrived()
+      await release
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
+  page.once('dialog', (d) => d.accept())
+  await btn(patch, '应用选中修改').click()
+  await stored
+  await page.locator('.monaco-editor').first().getByRole('textbox').focus()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('// preserve this edit')
+  send()
+  await expect(page.locator('.unsynced')).toContainText('另一设备')
+  await expect(page.locator('.view-lines')).toContainText('preserve this edit')
+  await btn(page, '比较版本').click()
+  await expect(page.getByRole('dialog')).toContainText('preserve this edit')
 })

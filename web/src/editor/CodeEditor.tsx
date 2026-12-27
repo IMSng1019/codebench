@@ -154,6 +154,9 @@ export default function CodeEditor(props: EditorProps) {
           path: '/account-' + user.id + '/draft-' + props.workspace + '/' + path,
         })
         model = monaco.editor.createModel(value, grammar(path), uri)
+        // Empty files on Windows otherwise inherit CRLF while the bundled
+        // teaching sources and Linux toolchains use LF. Retain explicit EOLs.
+        if (!/[\r\n]/.test(value)) model.setEOL(monaco.editor.EndOfLineSequence.LF)
         model.updateOptions({ tabSize: user.prefs.indent || 4, insertSpaces: true })
         store.current.set(path, model)
       } else if (model.getValue() !== value) {

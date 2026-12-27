@@ -336,6 +336,8 @@ def open_project(request):
         snap = latest(ws)
         if attempt and snap.attempt_id != attempt.pk:
             snap = _append(ws, ws.head, project_at(snap), "继续练习", attempt)
+    # Restore the most recently opened language even when that tab had no new edits.
+    Workspace.objects.filter(pk=ws.pk, user=user).update(updated_at=timezone.now())
     if not cid and not is_sample:
         profile.last_ref, profile.last_kind = ref, "problem"
         profile.save(update_fields=["last_ref", "last_kind"])
@@ -381,22 +383,49 @@ def save(request):
         _conflict()
     snap = prev
     if project != project_at(prev):
-        snap = _append(ws, base, project, "导入文件" if data.get("import") else "编辑", attempt)
+        label = "导入文件" if data.get("import") else "编辑"
+        if ws.contest_id and (ws.contest.finished_at or ws.contest.ends_at <= timezone.now()):
+            # A late autosave is recoverable but never replaces the immutable
+            # snapshot at the competition cut-off.
+            label = "赛后补存"
+        snap = _append(ws, base, project, label, attempt)
     return {"id": snap.pk, "version": snap.version, "created": snap.created_at}
+
+
+@api("POST")
+@transaction.atomic
+def save_view(request):
+    """Do not upload a whole project or mint a version for cursor-only changes."""
+    data = request.data
+    ws = Workspace.objects.get(user=request.user, pk=check_int(data.get("workspace")))
+    _access(request.user, ws)
+    if ws.head != check_int(data.get("version")):
+        return {"updated": False}
+    # Validation uses the live file names. This endpoint cannot write source.
+    files = (
+        ws.snapshots.filter(user=request.user, version=ws.head).values_list("files", flat=True).get()
+    )
+    view = check_view(data.get("view"), files)
+    if ws.view != view:
+        ws.view = view
+        ws.save(update_fields=["view"])
+    return {"updated": True}
 
 
 @api("GET")
 def versions(request, workspace):
     ws = Workspace.objects.get(user=request.user, pk=workspace)
     _access(request.user, ws)
-    return {
-        "versions": list(
-            ws.snapshots.filter(user=request.user)
-            .order_by("-version")
-            .values("id", "version", "created_at", "reason", "language")[:300]
-        ),
-        "head": ws.head,
-    }
+    before = request.GET.get("before")
+    chain = ws.snapshots.filter(user=request.user)
+    if before is not None:
+        if not before.isascii() or not before.isdigit() or len(before) > 14:
+            raise Error("请核对版本号。")
+        chain = chain.filter(version__lt=int(before))
+    entries = list(
+        chain.order_by("-version").values("id", "version", "created_at", "reason", "language")[:101]
+    )
+    return {"versions": entries[:100], "more": len(entries) > 100, "head": ws.head}
 
 
 @api("GET")
@@ -414,9 +443,33 @@ def restore(request):
     _access(request.user, ws)
     saved = ws.snapshots.get(user=request.user, pk=check_int(data.get("snapshot")))
     attempt = None if ws.contest_id else current_attempt(request.user, ws.problem_id)
-    snap = _append(
-        ws, check_int(data.get("version")), project_at(saved), f"恢复 v{saved.version}", attempt
-    )
+    restored = project_at(saved)
+    reason = f"恢复 v{saved.version}"
+    if "paths" in data:
+        paths = data["paths"]
+        if not isinstance(paths, list) or not 1 <= len(paths) <= MAX_FILES + 64:
+            raise Error("请选择要恢复的文件或目录。")
+        old_dirs = set(saved.folders)
+        old_dirs.update(
+            str(p)
+            for name in [*saved.files, *saved.folders]
+            for p in PurePosixPath(name).parents
+            if str(p) != "."
+        )
+        if any(not isinstance(p, str) or p not in saved.files and p not in old_dirs for p in paths):
+            raise Error("所选文件或目录不属于这个版本。")
+        current = latest(ws)
+
+        def taken(key):
+            return key in paths or any(key.startswith(p + "/") for p in paths)
+
+        files = {**current.files, **{k: v for k, v in saved.files.items() if taken(k)}}
+        folders = list(dict.fromkeys([*current.folders, *(d for d in saved.folders if taken(d))]))
+        restored = validate_project({**project_at(current), "files": files, "folders": folders})
+        reason = f"部分恢复 v{saved.version}"
+    ws.view = check_view(ws.view, restored["files"])
+    ws.save(update_fields=["view"])
+    snap = _append(ws, check_int(data.get("version")), restored, reason, attempt)
     return serialize(snap)
 
 

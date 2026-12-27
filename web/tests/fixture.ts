@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
 
-export type Site = { base: string; secret: string }
+export type Site = { base: string; secret: string; advanceStudyDay: () => Promise<void> }
 export const test = baseTest.extend<{ site: Site }>({
   site: async ({}, use) => {
     const cwd = path.resolve(process.cwd(), '..')
@@ -26,7 +26,14 @@ export const test = baseTest.extend<{ site: Site }>({
           throw new Error('未成功启动临时 Django 服务')
         }),
       ])
-      await use(JSON.parse(String(line[0])))
+      const site = JSON.parse(String(line[0]))
+      if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(site.base)) throw new Error('验收只允许回环测试库')
+      const advanceStudyDay = async () => {
+        const reply = once(reader, 'line')
+        proc.stdin.write('next-study-day\n')
+        expect((await reply)[0]).toBe('advanced')
+      }
+      await use({ ...site, advanceStudyDay })
     } finally {
       if (proc.exitCode == null) proc.stdin.end('\n')
       await exit
@@ -45,6 +52,9 @@ export async function signIn(page: Page, site: Site, name = 'lin', secret = site
 }
 export async function shot(page: Page, name: string, fullPage = false) {
   if (process.env.CB_CAPTURE !== '1') return
+  const transient = page.locator('.flash button')
+  if (await transient.isVisible()) await transient.click().catch(() => {})
+  await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path: '../docs/screenshots/' + name + '.png', fullPage, animations: 'disabled' })
 }
 export async function enterCode(page: Page, body: string) {
@@ -62,7 +72,9 @@ export async function enterCode(page: Page, body: string) {
     (r) =>
       r.url().endsWith('/api/workspaces/save') &&
       r.request().method() === 'POST' &&
-      Object.values(r.request().postDataJSON().files).includes(body),
+      Object.values(r.request().postDataJSON().files).some(
+        (text) => String(text).replaceAll('\r\n', '\n') === body,
+      ),
     { timeout: 10000 },
   )
   await page.keyboard.press('Control+v')

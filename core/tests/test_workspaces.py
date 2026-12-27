@@ -23,6 +23,39 @@ def opened(client, **extra):
 
 
 class Workspaces(TestCase):
+    def test_recover_one_directory_keep_unrelated_edits_and_targets(self):
+        original = opened(self.client)
+        original["files"].update({"lib/tool.hpp": "A", "lib/types.hpp": "B"})
+        one = send(self.client, "workspaces/save", **original).json()
+        latest = opened(self.client)
+        latest["files"] = {"main.cpp": "new draft"}
+        two = send(self.client, "workspaces/save", **latest).json()
+        response = send(
+            self.client,
+            "workspaces/restore",
+            snapshot=one["id"],
+            workspace=original["workspace"],
+            version=two["version"],
+            paths=["lib"],
+        )
+        self.assertEqual(response.status_code, 200)
+        after = response.json()
+        self.assertEqual(
+            after["files"], {"main.cpp": "new draft", "lib/tool.hpp": "A", "lib/types.hpp": "B"}
+        )
+        self.assertEqual(after["targets"], original["targets"])
+        self.assertEqual(
+            send(
+                self.client,
+                "workspaces/restore",
+                snapshot=one["id"],
+                workspace=original["workspace"],
+                version=after["version"],
+                paths=["../"],
+            ).status_code,
+            400,
+        )
+
     def test_pass_badge_belongs_to_a_snapshot(self):
         original = opened(self.client)
         snapshot = Snapshot.objects.get(pk=original["id"])
@@ -40,6 +73,33 @@ class Workspaces(TestCase):
         self.client.force_login(self.user)
         self.other = Client()
         self.other.force_login(User.objects.create_user("admin", is_staff=True))
+
+    def test_position_only_updates_are_private_and_never_touch_source(self):
+        draft = opened(self.client)
+        pos = {
+            "active": "main.cpp",
+            "tabs": ["main.cpp", "other.hpp"],
+            "positions": {"main.cpp": {"line": 4, "column": 3, "scroll": 72, "left": 0}},
+        }
+        params = {"workspace": draft["workspace"], "version": draft["version"], "view": pos}
+        self.assertEqual(send(self.other, "workspaces/view", **params).status_code, 404)
+        self.assertTrue(send(self.client, "workspaces/view", **params).json()["updated"])
+        seen = opened(self.client)
+        self.assertEqual(seen["files"], draft["files"])
+        self.assertEqual(seen["view"]["tabs"], ["main.cpp"])
+        self.assertEqual(seen["view"]["positions"]["main.cpp"]["line"], 4)
+        self.assertEqual(seen["version"], 1)
+        seen["files"]["main.cpp"] = "new"
+        self.assertEqual(send(self.client, "workspaces/save", **seen).status_code, 200)
+        self.assertFalse(send(self.client, "workspaces/view", **params).json()["updated"])
+
+    def test_last_opened_language_without_edits_is_remembered(self):
+        with patch("core.workspaces.languages", return_value=["cpp17", "python3"]):
+            one = opened(self.client, language="cpp17")
+            opened(self.client, language="python3")
+            self.assertEqual(opened(self.client)["language"], "python3")
+            opened(self.client, language="cpp17")
+            self.assertEqual(opened(self.client)["workspace"], one["workspace"])
 
     def test_multifile_cas_history_and_permissions(self):
         original = opened(self.client)

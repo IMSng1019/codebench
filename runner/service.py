@@ -14,10 +14,10 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .address import private_ip
 from .execution import Execution
 from .manager import Manager, read_registry, verify_image
 from .observation import ACTIONS, MAX_STOPS
-from .pki import private_ip
 from .protocol import (
     MAX_PAYLOAD,
     Cancelled,

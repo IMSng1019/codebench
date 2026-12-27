@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type RefObject } from 'react'
+import { Component, lazy, Suspense, useRef, useState, type RefObject, type ReactNode } from 'react'
 import {
   Bot,
   Cloud,
@@ -28,6 +28,19 @@ import type { ProjectController } from './useProject'
 import type { EditorCommands } from './CodeEditor'
 import type { LangID, RunPanelRef, RunStatus } from '../runs'
 const Editor = lazy(() => import('./CodeEditor'))
+
+class EditorBoundary extends Component<{ children: ReactNode; fallback: () => void }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  componentDidCatch() {
+    this.props.fallback()
+  }
+  render() {
+    return this.state.failed ? null : this.props.children
+  }
+}
 
 export function SyncState({
   controller: c,
@@ -286,23 +299,31 @@ export function Program({ c, commands, run, ask, jump, status, tool, show }: Pro
               onChange={(e) => c.changeFile(c.path, e.target.value)}
             />
           ) : (
-            <Suspense fallback={<div className="load">正在加载本地编辑器…</div>}>
-              <Editor
-                commands={commands}
-                path={c.path}
-                workspace={s.workspace}
-                files={s.files}
-                view={c.view}
-                font={font}
-                onChange={c.changeFile}
-                onCursor={(line, col) =>
-                  pos((old) => (old[0] === line && old[1] === col ? old : [line, col]))
-                }
-                onRun={execute}
-                onSave={() => save().catch(fail)}
-                onAsk={contest ? undefined : prompt}
-              />
-            </Suspense>
+            <EditorBoundary
+              fallback={() => {
+                basic(true)
+                flash('编辑器资源暂不可用，已切换基础编辑，文件仍可保存。', 'info')
+              }}
+            >
+              <Suspense fallback={<div className="load">正在加载本地编辑器…</div>}>
+                <Editor
+                  commands={commands}
+                  path={c.path}
+                  workspace={s.workspace}
+                  files={s.files}
+                  view={c.view}
+                  font={font}
+                  onChange={c.changeFile}
+                  onCursor={(line, col) => {
+                    c.positionChanged()
+                    pos((old) => (old[0] === line && old[1] === col ? old : [line, col]))
+                  }}
+                  onRun={execute}
+                  onSave={() => save().catch(fail)}
+                  onAsk={contest ? undefined : prompt}
+                />
+              </Suspense>
+            </EditorBoundary>
           )}
         </div>
       </div>

@@ -6,6 +6,7 @@ import secrets
 import sys
 import tempfile
 import threading
+from datetime import datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from socketserver import ThreadingMixIn
@@ -53,34 +54,14 @@ def run():
         secret = secrets.token_urlsafe(32)
         with patch("sys.stdin", StringIO(secret)):
             call_command("initadmin", "lin", password_stdin=True, stdout=StringIO())
-        stop = threading.Event()
+        from core.tests.live_runner import dispatching
 
-        def worker():
-            from runs import dispatcher, services
-
-            try:
-                while not stop.is_set():
-                    services.refresh()
-                    pk = dispatcher.claim()
-                    if pk:
-                        dispatcher.dispatch(pk, stop)
-                    else:
-                        stop.wait(0.55)
-            finally:
-                connections.close_all()
-
-        if runner:
-            from runs import services
-
-            services.refresh()
-            if not services.health()["available"]:
-                connections.close_all()
-                raise RuntimeError("未接通验收隔离节点，不能运行")
-            thread = threading.Thread(target=worker, daemon=True)
-            thread.start()
-        with make_server(
-            "127.0.0.1", 0, get_wsgi_application(), server_class=Local, handler_class=Quiet
-        ) as srv:
+        with (
+            dispatching(runner),
+            make_server(
+                "127.0.0.1", 0, get_wsgi_application(), server_class=Local, handler_class=Quiet
+            ) as srv,
+        ):
             http = threading.Thread(target=srv.serve_forever, daemon=True)
             http.start()
             try:
@@ -90,13 +71,21 @@ def run():
                     ),
                     flush=True,
                 )
-                sys.stdin.readline()
+                # Only the controlling test subprocess can advance time. There
+                # is deliberately no route, query argument or setting for this.
+                if sys.stdin.readline().strip() == "next-study-day":
+
+                    class NextDay(datetime):
+                        @classmethod
+                        def now(cls, tz=None):
+                            return super().now(tz) + timedelta(days=1)
+
+                    with patch("django.utils.timezone.datetime", NextDay):
+                        print("advanced", flush=True)
+                        sys.stdin.readline()
             finally:
-                stop.set()
                 srv.shutdown()
                 http.join(3)
-                if runner:
-                    thread.join(15)
                 connections.close_all()
 
 

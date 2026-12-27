@@ -13,6 +13,89 @@ from .test_concurrency import race
 
 
 class Learning(TestCase):
+    def test_manual_external_results_only_exclude_the_matching_extension(self):
+        from tutor.consent import published_candidates
+
+        def offered():
+            return {v["id"] for v in published_candidates(self.a, "problem", "cooling")}
+
+        self.assertIn("313/B", offered())
+        row = send(self.client, "workspaces/open", ref="313/B").json()["snapshot"]
+        send(self.client, "attempts/finish", id=row["attempt"], external="AC", rating="independent")
+        self.assertNotIn("313/B", offered())
+        self.assertIn("segments", offered())
+        self.assertFalse(Reward.objects.filter(user=self.a).exists())
+        send(self.client, "attempts/finish", id=row["attempt"], correct=True, external="WA")
+        self.assertIn("313/B", offered())
+
+    def test_review_terms_and_history_size_do_not_change_current_ability(self):
+        first = self.grade("library")
+        now = timezone.now()
+        yesterday = now - timedelta(days=1)
+        Attempt.objects.filter(pk=first["id"]).update(
+            created_at=yesterday, verified_at=yesterday, finished_at=yesterday
+        )
+        self.grade("cooling")
+        before = self.client.get("/api/dashboard").json()
+        self.assertEqual(before["skills"]["prefix"]["status"], "已掌握")
+        self.assertEqual(before["reviews"][0]["stage"], 0)
+        send(self.client, "preferences", intervals=[3, 6, 12])
+        after = self.client.get("/api/dashboard").json()
+        self.assertEqual(after["growth"]["xp"], before["growth"]["xp"])
+        self.assertEqual(after["reviews"], before["reviews"])
+
+    def test_compact_recommendations_do_not_copy_the_private_journal(self):
+        finished = self.grade("library")
+        send(
+            self.client,
+            "attempts/finish",
+            id=finished["id"],
+            correct=True,
+            reflection="只在我的复盘可见",
+        )
+        compact = self.client.get("/api/dashboard?compact=1").json()
+        full = self.client.get("/api/dashboard").json()
+        self.assertEqual(full["tasks"], compact["tasks"])
+        self.assertTrue(compact["records"][0]["verified"])
+        self.assertNotIn("reflection", compact["records"][0])
+        self.assertEqual(full["records"][0]["reflection"], "只在我的复盘可见")
+
+    def test_tariff_is_versioned_without_reissuing_existing_awards(self):
+        admin = Client()
+        admin.force_login(User.objects.create_user("policy-admin", is_staff=True))
+        answer = LESSONS["prefix"]["quiz"]["answer"]
+        send(self.client, "quiz", kind="lesson", ref="prefix", answer=answer)
+        changes = {"lesson": 7, "independent": 12, "recall": 3, "regression": 9}
+        self.assertEqual(
+            send(self.client, "admin/rewards", version=1, amounts=changes).status_code, 403
+        )
+        self.assertEqual(send(admin, "admin/rewards", version=1, amounts=changes).json()["version"], 2)
+        self.assertEqual(send(admin, "admin/rewards", version=1, amounts=changes).status_code, 409)
+        send(self.client, "quiz", kind="lesson", ref="prefix", answer=answer)
+        send(
+            self.client, "quiz", kind="lesson", ref="binary", answer=LESSONS["binary"]["quiz"]["answer"]
+        )
+        self.assertEqual(
+            list(Reward.objects.order_by("id").values_list("rule_version", "amount")), [(1, 5), (2, 7)]
+        )
+        self.assertEqual(self.client.get("/api/dashboard").json()["growth"]["xp"], 12)
+
+    def test_goal_transition_keeps_drafts_and_distinguishes_self_ratings(self):
+        self.grade("cooling")
+        before = Snapshot.objects.count()
+        send(self.client, "preferences", goal="fundamentals")
+        data = self.client.get("/api/dashboard").json()
+        self.assertFalse(data["goalComplete"])
+        for ref in data["goalIds"]:
+            send(self.client, "assess", ref=ref, status="已掌握")
+        changed = self.client.get("/api/dashboard").json()
+        self.assertTrue(changed["goalComplete"])
+        self.assertFalse(changed["verifiedGoal"])
+        self.assertEqual(changed["nextGoal"], "green")
+        send(self.client, "preferences", goal="green")
+        self.assertEqual(Snapshot.objects.count(), before)
+        self.assertEqual(self.client.get("/api/dashboard").json()["skills"]["prefix"]["independent"], 1)
+
     def test_defer_draft_keeps_content_and_review_mode_survives_pin(self):
         snapshot = send(self.client, "workspaces/open", ref="library").json()["snapshot"]
         self.assertEqual(self.client.get("/api/dashboard").json()["tasks"][0]["kind"], "resume")

@@ -2,6 +2,8 @@
 
 本版面向小组自托管。支持 Linux x86-64、Python 3.13、Node.js 22.18 及 npm 10 或兼容版本。使用支持带条件的 depends_on 和 env_file.format 的 Docker Compose 插件。开发期使用 Docker Desktop 的 Linux 虚拟机进行本地验收。正式服务器上的 DNS、证书签发、出网和隔离条件需独立核实。
 
+若使用 [预构建部署包](../deploy/OFFLINE.md)，请按包内 README 导入镜像并初始化配置，跳过本页的源码构建步骤。此包只包含 Web 和反向代理两个成品服务镜像，隔离执行节点需要独立部署。发布前查看 [安全复核与后续事项](SECURITY.md)。
+
 ## 1. 规划边界
 
 - **业务机**可从 2 核、4 GiB 内存、20 GiB 可用 SSD 起步。SQLite 数据目录使用本机持久化文件系统，不能多机共享同一个文件。预留备份与导入时的额外空间。图片存入数据库。每次保存记录可恢复的多文件快照，使用大文件频繁保存时增长较快。监测磁盘、备份耗时、任务队列与峰值内存。
@@ -69,6 +71,17 @@ docker compose --profile runner ps
 ```
 
 不要在未连接节点时启用该 profile。worker 是独立调度进程，与 Web 共用数据库，不持有模型密钥。站点健康检查只证明 Web 和数据库可用，实际运行环境以账号登录后的运行状态为准。对接 [AI](AI.md) 时先准备 .env.models，限制文件权限，重建 Web 容器使变更生效，再在管理中心启用并测试服务商、模型与成员授权。
+
+## 生成交付包
+
+完整源码仓库可在本机打包已构建且经过验证的 Web 与代理镜像。镜像标签须与 web/package.json 中的版本一致，不得导出容器快照、用户数据卷、TLS 证书或 .env。用下列命令导出已经核对过的 0.2.0-rc.1 标签，生成的 ZIP 包和独立校验文件位于 releases/。发布工具还会校验两张镜像的架构、用户和敏感环境变量，并逐文件回读核对摘要。
+
+```sh
+docker image save --output .cache/codebench-rc-images.tar codebench-web:0.2.0-rc.1 codebench-proxy:0.2.0-rc.1
+python deploy/bundle.py .cache/codebench-rc-images.tar
+```
+
+若当前构建使用 :local 标签，先分别核对对应镜像 ID、测试与构建记录，再为其添加独立版本标签。前端依赖的许可保存在发布静态资源 THIRD_PARTY_NOTICES.txt，Caddy 的许可在代理镜像和交付包中各一份。
 
 ## 5. 一致备份
 
