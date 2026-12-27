@@ -33,7 +33,17 @@ def fixture_response(call):
 
     payload = json.loads(call.payload)
     system = payload["messages"][0]["content"] if "messages" in payload else payload["instructions"]
-    if "本轮模式为“只给提示”" in system:
+    question = (payload.get("messages") or payload["input"])[-1]["content"]
+    if "验证不可信内容" in question:
+        yield """这段是浏览器安全测试。
+<script>window.notAllowed = true</script>
+[站外链接](https://blocked.invalid/tracking)
+![图片](https://blocked.invalid/image)
+![私有图片](/api/images/00000000-0000-0000-0000-000000000000)
+"""
+    elif "请从中断处继续" in question:
+        yield "已续上之前的推导。请把单元素区间留作回归。"
+    elif "本轮模式为“只给提示”" in system:
         yield "先想一想，只有一天时区间里会有相邻的两天吗？"
     elif "本轮模式为“只查错”" in system:
         yield "先保留这部分回答。"
@@ -44,7 +54,9 @@ def fixture_response(call):
             yield None
         yield "请问只有一天时该怎么算？"
     elif "五步" in system:
-        for section in EXPLANATION.splitlines(keepends=True):
+        for section in EXPLANATION.replace("手推 [4,5]", "看 [样例:1]，手推 [4,5]").splitlines(
+            keepends=True
+        ):
             time.sleep(0.01)
             yield section
     else:
@@ -54,7 +66,6 @@ def fixture_response(call):
 
 def serve():
     import django
-
     from django.conf import settings
 
     if settings.configured or os.environ.get("CB_ENV") == "production":
@@ -64,11 +75,19 @@ def serve():
             if name.startswith("CB_"):
                 del os.environ[name]
         os.environ.update(
-            DJANGO_SETTINGS_MODULE="codebench.settings", CB_DATA=temp, CB_ENV="development",
-            CB_SECRET_KEY=secrets.token_urlsafe(64), CB_AI_PUBLIC_KEY=secrets.token_urlsafe(32),
+            DJANGO_SETTINGS_MODULE="codebench.settings",
+            CB_DATA=temp,
+            CB_ENV="development",
+            CB_SECRET_KEY=secrets.token_urlsafe(64),
+            CB_AI_PUBLIC_KEY=secrets.token_urlsafe(32),
             CB_AI_PUBLIC_BASE_URL="https://models.example.org/gateway/v1",
         )
         django.setup()
+        if sys.argv[1:] == ["--isolated-build"]:
+            # Parallel UI review may compile into a dedicated, ignored directory.
+            # Never accept a caller-supplied filesystem path or touch web/dist.
+            settings.FRONTEND = settings.BASE_DIR / "web" / ".cache" / "tutor-build"
+            settings.WHITENOISE_ROOT = settings.FRONTEND
         from django.contrib.auth.models import User
         from django.core.management import call_command
         from django.core.wsgi import get_wsgi_application
@@ -94,10 +113,17 @@ def serve():
         model.save()
         grant.per_minute = 40
         grant.save()
-        grant.allowed.add(Model.objects.create(
-            provider=model.provider, name="tutor-b", protocol="responses", key_ref="PUBLIC",
-            base_url=BASE, enabled=True, stream=False,
-        ))
+        grant.allowed.add(
+            Model.objects.create(
+                provider=model.provider,
+                name="tutor-b",
+                protocol="responses",
+                key_ref="PUBLIC",
+                base_url=BASE,
+                enabled=True,
+                stream=False,
+            )
+        )
         workspace = Workspace.objects.create(user=owner, problem_id="cooling", head=1)
         project = initial("cpp17", CODE)
         project["cases"] = [
@@ -105,20 +131,34 @@ def serve():
             for case in PROBLEMS["cooling"]["samples"]
         ]
         Snapshot.objects.create(
-            user=owner, workspace=workspace, version=1, language="cpp17", attempt=current_attempt(owner,"cooling"),
+            user=owner,
+            workspace=workspace,
+            version=1,
+            language="cpp17",
+            attempt=current_attempt(owner, "cooling"),
             **project,
         )
         app = get_wsgi_application()
         with (
             patch("tutor.network.ProviderCall.events", fixture_response),
             patch("tutor.network.resolve", side_effect=AssertionError("测试不能连接外部服务")),
-            make_server("127.0.0.1", 0, app, server_class=LocalServer, handler_class=QuietHandler) as server,
+            make_server(
+                "127.0.0.1", 0, app, server_class=LocalServer, handler_class=QuietHandler
+            ) as server,
         ):
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
-                print(json.dumps({"url": f"http://127.0.0.1:{server.server_port}/",
-                                  "username": owner.username, "password": secret}), flush=True)
+                print(
+                    json.dumps(
+                        {
+                            "url": f"http://127.0.0.1:{server.server_port}/",
+                            "username": owner.username,
+                            "password": secret,
+                        }
+                    ),
+                    flush=True,
+                )
                 sys.stdin.readline()
             finally:
                 server.shutdown()

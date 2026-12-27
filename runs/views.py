@@ -1,5 +1,6 @@
 """Owner-scoped JSON. Browser requests never contact the isolated VM directly."""
 
+import json
 from functools import wraps
 
 from django.db import transaction
@@ -8,11 +9,13 @@ from django.utils import timezone
 
 from core.http import Error, api, audit
 from core.models import Snapshot
-from core.policy import active_check, active_contest, guard_run, study_allowed
+from core.policy import active_check, active_contest, guard_run, record_help, study_allowed
 from runner.lesson import lessons
 from runner.protocol import (
+    LANGUAGES,
     Invalid,
     Unavailable,
+    choice,
     number,
     obj,
     paired_cases,
@@ -21,7 +24,7 @@ from runner.protocol import (
     validate_cases,
 )
 
-from . import services, transport
+from . import archive, dispatcher, services, transport
 from .models import Regression, Template
 
 
@@ -92,23 +95,43 @@ def status(request):
 def admin(request):
     if request.method == "POST":
         obj(request.data, ("language", "action"))
+        language = choice(request.data.get("language"), LANGUAGES, "语言")
+        action = choice(
+            request.data.get("action"),
+            ("install", "enable", "disable", "rollback", "uninstall"),
+            "操作",
+        )
         result = transport.call("admin", request.data, manager=True)
-        audit(request.user, "run.language", f"{request.data['action']} {request.data['language']}")
+        if action in ("disable", "uninstall"):
+            services.revoke_language(language)
+        audit(request.user, "run.language", f"{action} {language}")
         return result
     return transport.call("status", {}, manager=True)
 
 
-@endpoint("GET")
+@endpoint("GET", "POST")
 def lesson(request):
     study_allowed(request.user)
-    return {"labs": lessons()}
+    labs = lessons()
+    if request.method == "GET":
+        return {
+            "labs": {
+                key: {"title": item["title"], "instructions": item["instructions"]}
+                for key, item in labs.items()
+            }
+        }
+    obj(request.data, ("lab",))
+    key = choice(request.data.get("lab"), labs, "实验名称")
+    if key in ("single", "multi"):
+        record_help(request.user, "problem", "cooling", 5, "lab:" + key)
+    return labs[key]
 
 
 @endpoint("POST")
 def pairs(request):
     contest = active_contest(request.user)
-    if contest and not contest.rules.get("import"):
-        raise Error("本场规则未开放文件导入。", 403)
+    if active_check(request.user) or (contest and not contest.rules.get("import")):
+        raise Error("当前训练未开放文件导入。", 403)
     obj(request.data, ("files",))
     return {"cases": paired_cases(request.data.get("files"))}
 
@@ -164,8 +187,35 @@ def listing(request):
 
 @endpoint("GET")
 def details(request, run_id):
-    run = services.visible_runs(request.user).select_related("snapshot").get(pk=run_id)
+    query = services.visible_runs(request.user).select_related("snapshot")
+    if request.GET.get("progress") == "1":
+        query = query.defer(
+            "config",
+            "result",
+            "snapshot__files",
+            "snapshot__cases",
+            "snapshot__targets",
+            "snapshot__folders",
+        )
+    run = query.get(pk=run_id)
+    if run.state in services.PENDING and request.GET.get("progress") == "1":
+        return {
+            **summary(run),
+            "config": {"mode": run.mode},
+            "result": run.result if run.mode == "debugger" else {},
+        }
     return _details(request.user, run)
+
+
+@endpoint("POST")
+def debug(request, run_id):
+    obj(request.data, ("action", "ticket"))
+    action = choice(request.data.get("action"), ("step", "continue", "finish"), "观察操作")
+    ticket = number(request.data.get("ticket"), 1, 30, "断点编号")
+    run = services.visible_runs(request.user).get(pk=run_id, mode="debugger", state="running")
+    guard_run(request.user, run.snapshot, run.mode, run.build)
+    require((run.result.get("pause") or {}).get("ticket") == ticket, "断点已过期，请重新读取状态")
+    return transport.call("debug", {**dispatcher.identity(run), "action": action, "ticket": ticket})
 
 
 @endpoint("POST")
@@ -178,6 +228,7 @@ def cancel(request, run_id):
         run.state = "cancelled"
         run.message = "已取消排队"
         run.reserved_ms = 0
+        run.storage_bytes = len(json.dumps(run.config))
         run.finished_at = now
         run.verdict = "CANCELLED"
     elif run.state in ("compiling", "running"):
@@ -185,7 +236,17 @@ def cancel(request, run_id):
     else:
         return summary(run)
     run.updated_at = now
-    run.save(update_fields=["state", "message", "reserved_ms", "finished_at", "verdict", "updated_at"])
+    run.save(
+        update_fields=[
+            "state",
+            "message",
+            "reserved_ms",
+            "storage_bytes",
+            "finished_at",
+            "verdict",
+            "updated_at",
+        ]
+    )
     audit(request.user, "run.cancel", run.mode)
     return summary(run)
 
@@ -198,7 +259,10 @@ def _regression(row):
         "input": row.input,
         "expected": row.expected,
         "notes": row.notes,
-        "provenance": row.provenance,
+        "provenance": {
+            key: value for key, value in row.provenance.items() if key in ("failure", "seed")
+        },
+        "archived": bool(row.provenance.get("archive")),
         "source": str(row.source_id) if row.source_id else None,
         "repaired": str(row.repaired_id) if row.repaired_id else None,
     }
@@ -216,6 +280,14 @@ def regressions(request):
     if "problem" in request.GET:
         rows = rows.filter(problem_id=request.GET["problem"])
     return {"regressions": [_regression(row) for row in rows.order_by("-created_at")[:64]]}
+
+
+@endpoint("GET")
+def archived_case(request, record_id):
+    study_allowed(request.user)
+    row = Regression.objects.get(pk=record_id, user=request.user)
+    summary = archive.outcome(row.source, request.user.pk, "regression")
+    return {"archive": summary or row.provenance.get("archive", {}), "local": bool(summary)}
 
 
 def _template(row, environments):
@@ -249,6 +321,7 @@ def _template(row, environments):
         "status": state,
         "updated": row.updated_at.isoformat(),
         "latest": str(row.latest_id) if row.latest_id else None,
+        "archive": row.archive or None,
         "version": version,
     }
 

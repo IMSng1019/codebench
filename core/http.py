@@ -66,7 +66,7 @@ def _body(request):
         raise Error("JSON 格式无效。") from exc
 
 
-def api(*methods, staff=False, public=False):
+def api(*methods, staff=False, public=False, stream=False):
     def register(fn):
         @wraps(fn)
         def protected(request, *args, **kwargs):
@@ -80,7 +80,7 @@ def api(*methods, staff=False, public=False):
                     raise Error("当前账号已经切换，请重新加载。", 401, "switched")
                 if staff and (not request.user.is_active or not request.user.is_staff):
                     raise Error("此操作需要管理员权限。", 403, "forbidden")
-                request.data = _body(request)
+                request.data = {} if stream else _body(request)
                 result = fn(request, *args, **kwargs)
                 return result if isinstance(result, HttpResponseBase) else JsonResponse(result)
             except Error as err:

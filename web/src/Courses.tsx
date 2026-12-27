@@ -1,0 +1,224 @@
+import {useEffect,useMemo,useRef,useState} from 'react'
+import {ArrowLeft,ArrowRight,Bookmark,BookmarkCheck,BookOpenCheck,Bot,Check,ChevronLeft,ChevronRight,Clock3,CodeXml,Lightbulb,Play,RefreshCcw,RotateCcw,Search,Target,Trophy} from 'lucide-react'
+import {api,post} from './api'
+import {Badge,Banner,Empty,External,fail,flash,go,Heading,Load,Markdown,Modal,msg,Query,study,useData,work} from './ui'
+import {beginCheck,lessonName,useSite} from './site'
+import {statusTone} from './Map'
+import {Teacher} from './tutor'
+import type {Lesson,Note,Quiz,Skill} from './types'
+import './courses.css'
+
+function BookmarkButton({id}:{id:string}){
+  const data=useData<{items:Note[]}>('/notebook?category=bookmark')
+  const saved=data.data?.items.find(n=>n.lesson===id)
+  async function toggle(){
+    await post('/notebook',saved?{id:saved.id,version:saved.version,delete:true}:{category:'bookmark',title:id,lesson:id})
+    flash(saved?'已取消收藏':'已加入个人手册');data.refresh()
+  }
+  return <button className="ghost" onClick={()=>toggle().catch(fail)}>{saved?<BookmarkCheck/>:<Bookmark/>}{saved?'已收藏':'收藏'}</button>
+}
+
+export function Courses({query}:{query?:string}){
+  const {catalog,dashboard}=useSite()
+  const [q,set]=useState(query||'')
+  const [chapter,select]=useState('')
+  const chapters=[...new Set(catalog.lessons.map(l=>l.chapter))]
+  const match=(item:Skill)=>{
+    const source=[item.title,item.scope,item.id,...item.keywords,item.chapter,item.guided,...item.variants].join(' ').toLowerCase().replace(/\s/g,'')
+    return q.toLowerCase().split(/\s+/).every(k=>source.includes(k))
+  }
+  const all=catalog.lessons.filter(l=>match(l)&&(!chapter||chapter===l.chapter))
+  return <>
+    <Heading title="课程与技巧" sub={catalog.lessons.length+' 节站内课程 · 从思路推导到独立练习'}>
+      <button onClick={()=>go('notebook')}><Bookmark/>个人手册</button>
+      <button className="primary" onClick={()=>{select('ICPC 从零实战');set('')}}><Trophy/>ICPC 从零实战</button>
+    </Heading>
+    <div className="course-search">
+      <Query value={q} onChange={set} placeholder="搜索算法、卡住的症状或一段代码"/>
+      <div className="row wrap"><small className="muted">试试</small>{['二分死循环','多组数据第二组错','long long 还是溢出'].map(t=><button className="link" key={t} onClick={()=>{set(t);select('')}}>{t}</button>)}</div>
+    </div>
+    <div className="catalog-layout">
+      <aside className="card chapter-list">
+        {['',...chapters].map(c=><button key={c} className={c===chapter?'active':''} onClick={()=>select(c)}>
+          <span>{c||'全部课程'}</span><small>{catalog.lessons.filter(l=>!c||c===l.chapter).length}</small>
+        </button>)}
+      </aside>
+      <div className="stack">
+        {!all.length&&<Empty>没有找到匹配章节。<button onClick={()=>{select('');set('')}}>清除筛选</button></Empty>}
+        {chapters.filter(c=>all.some(l=>l.chapter===c)).map(c=>
+          <div className="card chapter" key={c}><div className="between"><h2>{c}</h2><span className="muted small">{all.filter(l=>l.chapter===c).length} 节</span></div>
+            {all.filter(l=>l.chapter===c).map(l=>{
+              const progress=dashboard!.skills[l.id]
+              return <button key={l.id} className="course-row" onClick={()=>study(l.id)}>
+                <span className={'tile-symbol '+(progress.checked?'':'blue')}>{progress.checked?<Check/>:<BookOpenCheck/>}</span>
+                <div className="grow"><strong>{l.title}</strong><small className="muted">{l.scope}</small></div>
+                <Badge tone={statusTone(progress.status)}>{progress.status}</Badge>
+                <span className="row tight muted small"><Clock3/>{l.minutes} 分钟</span><ChevronRight/>
+              </button>})}
+          </div>)}
+      </div>
+    </div>
+  </>
+}
+
+type Answer={correct:boolean;explanation:string;answer?:number}
+export function CheckQuestion({quiz,id,kind='lesson',onAnswer}:{quiz:Quiz;id:string;kind?:'lesson'|'problem';onAnswer?:(result:Answer)=>void}){
+  const {reload}=useSite()
+  const [selected,pick]=useState<number>(),[answer,reply]=useState<Answer>()
+  const [busy,setBusy]=useState(false)
+  async function check(){
+    setBusy(true)
+    try{
+      const result=await post<Answer>('/quiz',{kind,ref:id,answer:selected})
+      reply(result);onAnswer?.(result);reload()
+    }catch(e){fail(e)}finally{setBusy(false)}
+  }
+  return <div className="question stack">
+    <strong>{quiz.question}</strong>
+    {quiz.options.map((item,i)=><button key={i} className={selected===i?'selected':''} disabled={busy||!!answer?.correct}
+      aria-pressed={selected===i} onClick={()=>{pick(i);reply(undefined)}}><span>{String.fromCharCode(65+i)}</span>{item}</button>)}
+    <div className="row wrap">{answer?<p role="status" className={answer.correct?'accent':'danger'}>{answer.correct?'回答正确。':'再想一想。'}{answer.explanation}</p>:null}
+      {!answer&&<button className="primary" disabled={busy||selected===undefined} onClick={check}>检查答案</button>}
+    </div>
+  </div>
+}
+
+function PrefixDemo(){
+  const [left,setLeft]=useState(2),[right,setRight]=useState(4)
+  const [pos,step]=useState(0)
+  const terms=[0,3,-2,5,4],sums=[0,3,1,6,10]
+  return <div className="stack prefix-demo">
+    <div className="row wrap"><strong>选择闭区间</strong>
+      <label className="toggle">l<select value={left} onChange={e=>setLeft(+e.target.value)}>{[1,2,3,4].map(k=><option key={k} disabled={k>right}>{k}</option>)}</select></label>
+      <label className="toggle">r<select value={right} onChange={e=>setRight(+e.target.value)}>{[1,2,3,4].map(k=><option key={k} disabled={k<left}>{k}</option>)}</select></label>
+    </div>
+    {['第 i 天','当日变化','前缀 s[i]'].map((label,row)=><div className="prefix-line" key={label}><small>{label}</small>
+      {terms.map((v,i)=><div key={i} className={row===2&&(i===left-1||i===right)?'edge':i>=left&&i<=right?'inside':''}>
+        {row===2?i<=pos?sums[i]:'?':row===1?i?v:'—':i}</div>)}</div>)}
+    <div className="between wrap"><em>{pos<right?'先填出右端的累计值。':sums[right]+' − '+sums[left-1]+' = '+(sums[right]-sums[left-1])}</em>
+      <div className="row tight"><button className="icon" disabled={!pos} onClick={()=>step(0)} aria-label="重置前缀"><RotateCcw/></button>
+        <button disabled={!pos} onClick={()=>step(pos-1)}>上一步</button><button disabled={pos===4} onClick={()=>step(pos+1)}>算下一格</button></div></div>
+  </div>
+}
+
+function BinaryDemo(){
+  const [target,set]=useState(2),[last,mode]=useState(false),[pos,step]=useState(0)
+  const a=[1,2,2,2,5],steps:{lo:number;hi:number;mid:number;ok:boolean}[]=[]
+  let lo=0,hi=a.length
+  while(lo<hi){
+    const mid=Math.floor((lo+hi)/2),ok=last?a[mid]>target:a[mid]>=target
+    steps.push({lo,hi,mid,ok})
+    if(ok)hi=mid;else lo=mid+1
+  }
+  const state=steps[pos],ans=last?lo:lo+1
+  return <div className="stack">
+    <div className="row wrap"><select aria-label="二分条件" value={last?'last':'first'} onChange={e=>{mode(e.target.value==='last');step(0)}}>
+      <option value="first">第一个 ≥ x 的位置</option><option value="last">最后一个 ≤ x 的位置</option></select>
+      <label className="toggle">x<select value={target} onChange={e=>{set(+e.target.value);step(0)}}>{[0,1,2,3,5,6].map(n=><option key={n}>{n}</option>)}</select></label>
+    </div>
+    <div className="prefix-line"><small>值</small>{a.map((v,i)=><div key={i} className={state?(i===state.mid?'edge':i>=state.lo&&i<state.hi?'inside':''):i===ans-1?'edge':''}>{v}</div>)}</div>
+    <p>{state?'候选范围 ['+(state.lo+1)+', '+(state.hi+1)+')，检查第 '+(state.mid+1)+' 个数，'+(state.ok?'可以收紧右侧。':'排除中点及其左侧。'):ans>=1&&ans<=a.length?'位置是 '+ans+'（从 1 起）。':'没有满足条件的元素。'}</p>
+    <div className="row tight"><button onClick={()=>step(0)}>重置</button><button disabled={!pos} onClick={()=>step(pos-1)}>上一步</button><button disabled={!state} onClick={()=>step(pos+1)}>下一步</button></div>
+  </div>
+}
+
+function Trace({item,pos,set}:{item:Lesson;pos:number;set:(n:number)=>void}){
+  const {columns,rows}=item.trace
+  return <div className="trace stack">
+    <div className="between wrap"><strong>跟踪关键状态</strong><div className="row tight"><small className="muted">{pos} / {rows.length}</small>
+      <button className="icon" onClick={()=>set(0)} aria-label="重置步骤"><RefreshCcw/></button>
+      <button className="icon" disabled={!pos} onClick={()=>set(pos-1)} aria-label="后退"><ChevronLeft/></button>
+      <button className="small" disabled={pos>=rows.length} onClick={()=>set(pos+1)}>前进 <ChevronRight/></button></div>
+    </div>
+    <div className="scroll-x"><table><thead><tr>{columns.map((c,i)=><th key={i}>{c}</th>)}</tr></thead>
+      <tbody>{rows.slice(0,pos).map((r,i)=><tr key={i} className={i===pos-1?'highlight':''}>{r.map((cell,j)=><td key={j}>{cell}</td>)}</tr>)}</tbody></table></div>
+    {!pos&&<small className="muted">点「前进」查看第一步，先预测变量会怎样变化。</small>}
+  </div>
+}
+
+export function LessonBody({item,onLesson,onExample,compact=false}:{item:Lesson;onLesson:(id:string)=>void;onExample:()=>void;compact?:boolean}){
+  const {catalog}=useSite()
+  const [reveal,show]=useState(false)
+  const [prediction,write]=useState(item.progress.prediction||'')
+  const [pos,step]=useState(item.progress.step||0)
+  const [selected,setSelected]=useState('')
+  const [ask,question]=useState(false)
+  const [checked,setCheck]=useState(item.completed)
+  const touched=useRef(false)
+  const root=useRef<HTMLElement>(null)
+  useEffect(()=>{
+    if(!touched.current){touched.current=true;return}
+    const timer=setTimeout(()=>post('/lesson/step',{ref:item.id,prediction,step:pos}).catch(fail),500)
+    return ()=>clearTimeout(timer)
+  },[item.id,prediction,pos])
+  return <article className={'lesson-body stack'+(compact?' mini':'')} ref={root} onMouseUp={()=>setSelected(window.getSelection()?.toString().trim().slice(0,3000)||'')}>
+    <div className="row wrap"><Badge tone="ok">{item.chapter}</Badge><small className="muted row tight"><Clock3/>{item.minutes} 分钟</small>
+      <button className="link push" onClick={()=>question(true)}><Bot/>{selected?'问选中段落':'问 AI 老师'}</button></div>
+    <header><h1>{item.title}</h1><p className="muted">{item.scope}</p></header>
+    {item.prerequisites.length>0&&<div className="row wrap tight"><small className="muted">先修</small>{item.prerequisites.map(s=><button key={s} className="small" onClick={()=>onLesson(s)}>{lessonName(catalog,s)}</button>)}</div>}
+    <section className="predict stack"><div className="row accent"><Lightbulb/><strong>先想一想</strong></div><Markdown text={item.prediction}/>
+      <textarea value={prediction} maxLength={1000} rows={2} placeholder="写下预测或朴素思路，稍后对照推导…" onChange={e=>write(e.target.value)}/>
+      <div><button onClick={()=>show(!reveal)}>{reveal?'收起解答':'核对我的思路'}<ChevronRight/></button></div>
+      {reveal&&<Markdown text={item.predictionAnswer}/>}
+    </section>
+    {item.id==='prefix'&&<PrefixDemo/>}{item.id==='binary'&&<BinaryDemo/>}
+    <h2>从小例子开始推导</h2>
+    {item.steps.map((p,i)=><div key={i} className="reason-step"><span>{i+1}</span><Markdown text={p}/></div>)}
+    <Trace item={item} pos={pos} set={step}/>
+    <h2>为什么成立</h2><Markdown text={item.proof}/>
+    <h3>代价与适用条件</h3><Markdown text={item.complexity}/>
+    <div className="pitfall stack tight"><strong>容易出错的地方</strong><Markdown text={item.pitfall}/></div>
+    {item.offline&&<details><summary>关掉工具后怎么练</summary><Markdown text={item.offline}/></details>}
+    {item.hasCode&&<div className="row wrap"><button onClick={onExample}><CodeXml/>打开带注释的示例副本</button><small className="muted">记录为查看参考实现，保留你的原稿。</small></div>}
+    <h2 className="row">理解检查 {checked&&<Badge tone="ok">已通过</Badge>}</h2>
+    <CheckQuestion id={item.id} quiz={item.quiz} onAnswer={r=>setCheck(r.correct||checked)}/>
+    <div className="row wrap"><button className="primary" onClick={()=>work(item.guided)}><Play/>练习 · {item.guidedTitle}</button>
+      {item.id.startsWith('icpc-')&&<button onClick={()=>go('contest')}><Trophy/>限时模拟</button>}
+      {['icpc-4','icpc-5','icpc-6','icpc-7','counterexample','debugging','prefix'].includes(item.id)&&<button onClick={()=>go('work','lab','multi')}>动手对拍</button>}
+    </div>
+    <footer className="stack divide"><div className="row wrap">{item.reading.map(l=><External key={l.url} url={l.url}>{l.title}</External>)}</div>
+      <small className="muted">版本 {item.version} · {item.source} · {item.id}</small></footer>
+    {ask&&<Modal title="AI 老师" onClose={()=>question(false)} wide><div className="teacher-frame"><Teacher scope="lesson" subject={item.id} title={item.title} selection={selected} onLesson={onLesson} onProblem={work}/></div></Modal>}
+  </article>
+}
+
+export function useLesson(id:string,remember=true){
+  const [lesson,set]=useState<Lesson>()
+  const [error,issue]=useState('')
+  const {reload}=useSite()
+  useEffect(()=>{
+    let active=true
+    set(undefined);issue('')
+    if(id)post<Lesson>('/lesson',{ref:id,remember}).then(value=>{if(active){set(value);if(remember)reload()}}).catch(e=>active&&issue(msg(e)))
+    return ()=>{active=false}
+  },[id,remember,reload])
+  return {lesson,error}
+}
+
+export function Reader({id,focus}:{id:string;focus?:string}){
+  const {dashboard,catalog}=useSite()
+  const {lesson:item,error}=useLesson(id)
+  const [extra,lookup]=useState('')
+  const more=useLesson(extra,false)
+  if(!item)return <Load error={error}/>
+  const next=item.variants.find(k=>!dashboard?.seen.includes(k))
+  const example=(l:Lesson)=>go('work',l.guided,'example')
+  return <>
+    <div className="between read-bar"><button className="text" onClick={()=>go('courses')}><ArrowLeft/>课程与技巧</button><BookmarkButton id={id}/></div>
+    <div className="split-page">
+      <section className="card reader">{focus&&catalog.causes[focus]&&<Banner>这次重点检查「{catalog.causes[focus]}」。先手推反例，再回原题验证。</Banner>}
+        <LessonBody item={item} onLesson={lookup} onExample={()=>example(item)}/></section>
+      <aside className="stack read-aside"><div className="card stack">
+        <div className="section-head"><h2>动手练习</h2><Target/></div>
+        <p className="muted">理解原理后，先完成引导练习。准备好了再试一道没有提示的新题。</p>
+        <button className="primary" onClick={()=>work(item.guided)}><Play/>{item.guidedTitle}</button>
+        {next?<button onClick={()=>beginCheck(next).catch(fail)}>我真的会了吗 <ArrowRight/></button>:<p className="muted">本课的陌生变式已经练过，可在复盘中重做。</p>}
+        <button className="link" onClick={()=>go('map',id)}>查看技能证据</button>
+      </div>
+      <div className="card stack"><h3>关联内容</h3>{catalog.lessons.filter(l=>l.prerequisites.includes(id)).slice(0,5).map(l=><button className="link" key={l.id} onClick={()=>study(l.id)}>{l.title}<ChevronRight className="push"/></button>)}
+        <button onClick={()=>go('bank',id)}><Search/>相关练习与拓展题</button>
+      </div></aside>
+    </div>
+    {extra&&<Modal title="先修速查" wide onClose={()=>lookup('')}>{more.lesson?<LessonBody key={extra} item={more.lesson} onLesson={lookup} onExample={()=>example(more.lesson!)}/>:<Load error={more.error}/>}</Modal>}
+  </>
+}

@@ -30,6 +30,7 @@ MODES = (
     "property",
     "performance",
     "interactive",
+    "debugger",
     "prepare",
     "template",
 )
@@ -234,6 +235,7 @@ def validate_job(body):
             "property",
             "protocol",
             "queries",
+            "breakpoints",
             "failure",
             "format",
         ),
@@ -271,11 +273,22 @@ def validate_job(body):
     require(isinstance(triple, dict) and triple.keys() == slots, "目标配置与测试模式不匹配")
     programs = {k: validate_program(v) for k, v in triple.items()}
     for slot, target in programs.items():
+        # Old and new snapshots can intentionally use the same path. Distinct
+        # cooperating programs within one job cannot import each other's entry.
+        if slot not in ("main", "other") or mode not in ("compare", "replay"):
+            require(
+                not any(
+                    peer["entry"] in target["sources"]
+                    for other, peer in programs.items()
+                    if other != slot
+                ),
+                "运行包跨目标引用了另一个入口",
+            )
         if slot == "main" and mode != "cases" and mode != "compare":
             require(target["role"] == "main", "请选择主解目标")
         elif slot not in ("main", "other"):
             require(target["role"] == slot, f"请配置用途为 {slot} 的目标")
-    if build != "release":
+    if build != "release" and mode != "debugger":
         require(programs["main"]["language"] != "python3", "Python 仅支持标准运行")
     if mode == "prepare":
         require(len(programs["main"]["sources"]) == 1, "最终复测只接受一个文件")
@@ -304,5 +317,19 @@ def validate_job(body):
     if mode == "interactive":
         plan["queries"] = number(body.get("queries", 30), 1, 256, "最大询问次数")
         plan["protocol"] = choice(body.get("protocol", "lines"), ("lines", "function"), "交互协议")
+    if mode == "debugger":
+        require(len(cases) == 1 and build == "debug", "单步观察需要一组输入和调试构建")
+        points = body.get("breakpoints", [])
+        require(isinstance(points, list) and len(points) <= 16, "一次调试最多设置 16 个断点")
+        files = programs["main"]["files"]
+        clean = []
+        for item in points:
+            obj(item, ("file", "line"), "断点")
+            path = safe_path(item.get("file"))
+            require(path in files, "断点只能设在当前目标自己的源码中")
+            line = number(item.get("line"), 1, files[path].count("\n") + 1, "断点行号")
+            if item not in clean:
+                clean.append({"file": path, "line": line})
+        plan["breakpoints"] = clean
     require(body.keys() <= allowed | plan.keys(), "测试模式不使用额外参数")
     return plan

@@ -444,7 +444,11 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
                 "problem",
                 ref,
                 PROBLEMS[ref]["title"],
-                "你已通过理解检查，用真实输入检验实现和边界。",
+                (
+                    "换个情境验证判断，并试着解释依据。"
+                    if PROBLEMS[ref]["kind"] == "quiz"
+                    else "你已通过理解检查，用真实输入检验实现和边界。"
+                ),
                 PROBLEMS[ref]["minutes"],
                 key,
             )

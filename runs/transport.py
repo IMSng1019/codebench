@@ -15,7 +15,9 @@ def configured():
 
 
 def call(action, payload, *, manager=False):
-    allowed = ("status", "admin") if manager else ("status", "start", "poll", "cancel", "forget")
+    allowed = (
+        ("status", "admin") if manager else ("status", "start", "poll", "cancel", "forget", "debug")
+    )
     if action not in allowed:
         raise Invalid("未知的运行服务操作")
     if not configured():

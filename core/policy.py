@@ -162,6 +162,7 @@ def candidates(user, kind, ref):
     if active_contest(user) or active_check(user):
         return []
     excluded = {ref}
+    excluded.update(Evidence.objects.filter(user=user, kind="exposure").values_list("ref", flat=True))
     excluded.update(
         Attempt.objects.filter(user=user, status="independent").values_list("problem_id", flat=True)
     )

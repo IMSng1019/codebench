@@ -5,13 +5,17 @@ URLs, profiles, request payloads or user files. This is not the workbench runner
 See curriculum/README.md for isolation requirements.
 """
 
+import hashlib
 import os
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import PROBLEMS
+from . import PROBLEMS, validate
+from .oracle_cases import fixtures
+from .report import content_hash, record_inputs
+from .small_cases import small_fixtures
 
 
 def _require_ci_container():
@@ -52,10 +56,14 @@ def _verify():
     _require_ci_container()
     if len(sys.argv) != 1:
         raise SystemExit("教材验证不接收额外参数。")
+    if issues := validate():
+        raise SystemExit("\n".join(issues))
     problems = [item for item in PROBLEMS.values() if item["kind"] == "code"]
     if not problems:
         raise SystemExit("没有可验证的教材程序。")
-    checked = passed = 0
+    checked = passed = offline = 0
+    digest = hashlib.sha256()
+    small = small_fixtures()
     failures = []
     with TemporaryDirectory(dir="/tmp") as root:
         compiler = _invoke(["g++", "--version"], cwd=root)
@@ -87,7 +95,12 @@ def _verify():
                 if result.returncode:
                     failures.append(f"{key} compile error\n{result.stderr[:1500]}")
                     continue
-                cases = task["samples"] + task["tests"]
+                extra = [*fixtures(key), *small.get(key, ())]
+                record_inputs(digest, task, extra)
+                if not extra:
+                    failures.append(f"{key} no independent regression coverage")
+                offline += len(extra)
+                cases = task["samples"] + task["tests"] + extra
                 successful = 0
                 for item in cases:
                     checked += 1
@@ -108,8 +121,11 @@ def _verify():
                             passed += 1
                 print(f"{key} {successful}/{len(cases)}", flush=True)
     print(f"{len(problems)} programs, {passed}/{checked} cases, {len(failures)} errors")
+    print(f"{checked - offline} bundled, {offline} offline-only (independent oracles and large inputs)")
     if failures:
         raise SystemExit("\n".join(failures))
+    print(f"contentSha256 {content_hash()}")
+    print(f"verificationInputsSha256 {digest.hexdigest()}")
 
 
 if __name__ == "__main__":

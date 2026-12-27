@@ -32,6 +32,8 @@ class Run(Owned):
     message = models.CharField(max_length=320, blank=True)
     result = models.JSONField(default=dict)
     reserved_ms = models.PositiveIntegerField(default=0)
+    storage_bytes = models.PositiveIntegerField(default=0)
+    request_digest = models.CharField(max_length=64, blank=True, default="")
     started_at = models.DateTimeField(null=True)
     finished_at = models.DateTimeField(null=True)
     updated_at = models.DateTimeField(default=timezone.now)
@@ -82,6 +84,7 @@ class Template(Owned):
     target = models.CharField(max_length=64)
     cases = models.JSONField(default=list)
     example = models.JSONField(default=dict)
+    archive = models.JSONField(default=dict)
     latest = models.ForeignKey(Run, on_delete=models.SET_NULL, null=True, related_name="+")
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -18,7 +18,7 @@ from runner.lesson import lessons
 from runs.services import languages
 
 from .http import Error, api, check_int, check_string, choice
-from .models import Attempt, PersonalProblem, Profile, Snapshot, Statement, Workspace
+from .models import Attempt, Evidence, PersonalProblem, Profile, Snapshot, Statement, Workspace
 from .policy import active_check, active_contest, current_attempt, record_help, study_allowed
 from .problems import INDEX, statement_for
 
@@ -105,6 +105,12 @@ def validate_project(data):
     except protocol.Invalid as exc:
         raise Error(str(exc)) from exc
     return {"files": files, "folders": folders, "targets": clean, "cases": cases}
+
+
+@api("POST")
+def validate(request):
+    validate_project(request.data)
+    return {"ok": True}
 
 
 def check_view(data, files):
@@ -341,7 +347,16 @@ def open_project(request):
         "contest": cid,
         "rules": contest.rules if contest else {},
         "help": attempt.help_level if attempt else 0,
-        "verified": bool(attempt and attempt.verified_at),
+        "verified": bool(
+            attempt
+            and attempt.verified_at
+            and (
+                attempt.verified_by.startswith("quiz:")
+                or Evidence.objects.filter(
+                    user=user, attempt=attempt, kind="test", snapshot=snap, detail__passed=True
+                ).exists()
+            )
+        ),
     }
 
 

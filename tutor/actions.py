@@ -81,6 +81,8 @@ def _decision(user, turn, data, action):
         card["problem"] = selected
         confirm_review(user, thread.scope, thread.subject, card, f"ai:{turn.pk}")
         if "memory" in data:
+            if any(label["kind"] == "memoryOff" for label in turn.labels):
+                raise Error("本次讲题暂停了记忆，请先去掉记忆选项。")
             if not isinstance(data["memory"], dict):
                 raise Error("请核对勾选的记忆。")
             memory.create(user, data["memory"], origin=thread)
@@ -115,15 +117,18 @@ def act(request, pk):
         if turn.snapshot_id:
             authorized_files(turn)
         category = choice(data.get("category"), ("note", "template"))
-        values = note_data(user, {
-            "category": category,
-            "title": text(data.get("title"), 140),
-            "body": text(data.get("body"), 64000),
-            "snapshot": turn.snapshot_id,
-            "language": turn.snapshot.language if turn.snapshot else "cpp17",
-            "lesson": thread.subject if thread.scope == "lesson" else "",
-            "ref": thread.subject if thread.scope in ("problem", "review") else "",
-        })
+        values = note_data(
+            user,
+            {
+                "category": category,
+                "title": text(data.get("title"), 140),
+                "body": text(data.get("body"), 64000),
+                "snapshot": turn.snapshot_id,
+                "language": turn.snapshot.language if turn.snapshot else "cpp17",
+                "lesson": thread.subject if thread.scope == "lesson" else "",
+                "ref": thread.subject if thread.scope in ("problem", "review") else "",
+            },
+        )
         record = Notebook.objects.create(user=user, **values)
         return {"id": record.pk}
     if turn.mode not in ("full", "debug"):

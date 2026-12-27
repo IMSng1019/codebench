@@ -3,6 +3,7 @@ import os
 import time
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -11,7 +12,7 @@ from django.core.management import call_command
 from django.test import Client, TestCase, TransactionTestCase
 from django.utils import timezone
 
-from core.models import Contest, Evidence, Snapshot, Workspace
+from core.models import Contest, Evidence, Reward, Snapshot, Workspace
 from core.policy import current_attempt
 from curriculum import PROBLEMS
 from runner.lesson import lessons, target
@@ -230,6 +231,110 @@ class RunAPI(TestCase):
         self.assertEqual(self.other.get("/api/runs/regressions").json()["regressions"], [])
         self.assertFalse(Evidence.objects.exists())
 
+    def test_labs_are_opt_in_and_records_are_per_user(self):
+        listing = self.client.get("/api/runs/lesson").json()["labs"]
+        self.assertNotIn("files", listing["multi"])
+        self.assertFalse(self.alice.attempt_set.filter(problem_id="cooling").exists())
+        for _ in range(2):
+            data = send(self.client, "lesson", lab="multi")
+            self.assertEqual(data.status_code, 200, data.content)
+            self.assertIn("brute.cpp", data.json()["files"])
+        attempt = self.alice.attempt_set.get(problem_id="cooling")
+        self.assertEqual(attempt.help_level, 5)
+        self.assertEqual(len(attempt.help_log), 1)
+        self.assertFalse(self.bob.attempt_set.filter(problem_id="cooling").exists())
+
+    def test_storage_limit_and_request_token_are_atomic(self):
+        token = str(uuid.uuid4())
+        row = self.start(token=token).json()
+        self.assertEqual(self.start(token=token, cases=[{"input": "changed"}]).status_code, 400)
+        Run.objects.filter(pk=row["id"]).update(storage_bytes=services.DAILY_BYTES, state="finished")
+        self.assertEqual(self.start().status_code, 429)
+        self.assertEqual(send(self.other, "start", snapshot=self.alt.pk).status_code, 200)
+
+    def test_private_roles_cannot_include_other_entry_points(self):
+        self.snap.files["solution.py"] = "print(1)"
+        self.snap.files["checker.py"] = "print(2)"
+        self.snap.targets = [
+            {
+                "id": "main",
+                "role": "main",
+                "language": "python3",
+                "entry": "solution.py",
+                "sources": ["solution.py", "checker.py"],
+            },
+            {
+                "id": "verify",
+                "role": "checker",
+                "language": "python3",
+                "entry": "checker.py",
+                "sources": ["checker.py"],
+            },
+        ]
+        self.snap.save()
+        self.assertEqual(self.start().status_code, 400)
+
+    def test_pause_endpoint_does_not_forward_arbitrary_commands(self):
+        with patch("runs.transport.call") as transport:
+            for payload in (
+                {"command": "stop"},
+                {"action": "shell", "ticket": 1},
+                {"action": "step", "ticket": 0},
+            ):
+                self.assertEqual(
+                    send(self.client, str(uuid.uuid4()) + "/debug", **payload).status_code, 400
+                )
+            transport.assert_not_called()
+
+    def test_preparation_forces_sample_and_regression_replay(self):
+        original = PROBLEMS["library"]["samples"]
+        Regression.objects.create(
+            user=self.alice,
+            problem_id="library",
+            digest="a" * 64,
+            name="大整数",
+            input="1 1\n-5\n1 1\n",
+            expected="-5\n",
+        )
+        Regression.objects.create(
+            user=self.bob,
+            problem_id="library",
+            digest="b" * 64,
+            name="其他账号",
+            input="unrelated",
+            expected="",
+        )
+        response = self.start(mode="prepare", cases=[])
+        self.assertEqual(response.status_code, 200, response.content)
+        run = Run.objects.get(pk=response.json()["id"])
+        self.assertEqual(len(run.config["cases"]), len(original) + 1)
+        self.assertEqual(
+            {c["input"] for c in run.config["cases"]},
+            {c["input"] for c in original} | {"1 1\n-5\n1 1\n"},
+        )
+        self.assertNotIn("unrelated", str(run.config))
+
+    def test_cooling_has_independent_oracle(self):
+        services.check_reference("lab:multi:one", "2 1\n0 -1\n2 2\n", "0\n")
+        for data, answer in [
+            ("2 1\n0 -1\n2 2\n", "1\n"),
+            ("1 1\n999\n1 1\n", "0\n"),
+            ("2 1\n0 -1\n2 3\n", "0\n"),
+        ]:
+            with self.assertRaises(ValueError):
+                services.check_reference("cooling", data, answer)
+
+    def test_disabled_after_queue_cancels_without_running(self):
+        submitted = self.start().json()
+        pk = dispatcher.claim()
+        self.alice.is_active = False
+        self.alice.save(update_fields=["is_active"])
+        dispatcher.finish(pk, "finished", {"verdict": "PASS", "cases": [{"verdict": "PASS"}]})
+        record = Run.objects.get(pk=submitted["id"])
+        self.assertEqual(record.state, "cancelled")
+        self.assertNotIn("cases", record.result)
+        self.assertFalse(Evidence.objects.exists())
+
 
 @unittest.skipUnless(os.getenv("CB_RUNNER_INTEGRATION") == "1", "requires authenticated local services")
 class LivePrivateTransport(TransactionTestCase):
@@ -315,3 +420,114 @@ class LivePrivateTransport(TransactionTestCase):
                     self.assertIsNone(install("uninstall", lang))
                 elif current and current["enabled"] != before.get(lang, {}).get("enabled", False):
                     install("disable" if current["enabled"] else "enable", lang)
+
+    def test_04_differential_evidence_round_trip(self):
+        lab = lessons()["multi"]
+        original = snapshot(self.alice, ref="lab:multi:integration", experiment=lab)
+        failed = self.execute(original, mode="stress", seed=1, rounds=2)
+        self.assertEqual(failed["verdict"], "WA", failed)
+        self.assertEqual(send(self.client, failed["id"] + "/save", confirmed=False).status_code, 400)
+        saved = send(self.client, failed["id"] + "/save", confirmed=True, name="核对子区间").json()
+        self.assertEqual(saved["source"], failed["id"])
+        copied = json.loads(json.dumps(lab))
+        copied["files"]["main.cpp"] = copied["files"]["main.cpp"].replace("s[l - 1]", "s[l]")
+        current = snapshot(self.alice, workspace=original.workspace, experiment=copied)
+        for _ in range(2):
+            replay = self.execute(current, mode="replay", source=failed["id"])
+            self.assertEqual(replay["verdict"], "PASS", replay)
+            self.assertEqual(replay["result"]["cases"][0]["other"]["verdict"], "WA")
+        self.assertEqual(Evidence.objects.filter(user=self.alice, kind="regression").count(), 1)
+        self.assertEqual(Reward.objects.filter(user=self.alice, rule="regression").count(), 1)
+        items = services.export_data(self.alice)
+        self.assertEqual(items[0]["archive"]["seed"], 1)
+        self.assertNotEqual(
+            items[0]["archive"]["fast"]["stdout"], items[0]["archive"]["slow"]["stdout"]
+        )
+        self.assertIn("diff", items[0]["archive"])
+        self.assertNotIn("sha256:", json.dumps(items))
+        self.assertNotIn("token", items[0]["archive"])
+        self.assertEqual(services.import_data(self.bob, items, preview=False)["inserted"], 1)
+        self.assertFalse(Reward.objects.filter(user=self.bob).exists())
+        self.assertFalse(Run.objects.filter(user=self.bob).exists())
+        self.assertEqual(services.export_data(self.bob), items)
+        archive_id = Regression.objects.get(user=self.bob).pk
+        self.assertEqual(
+            self.client.get(f"/api/runs/regressions/{archive_id}/archive").status_code, 404
+        )
+        imported = self.other.get(f"/api/runs/regressions/{archive_id}/archive").json()
+        self.assertFalse(imported["local"])
+
+    def test_05_authenticated_cooperative_debugger(self):
+        source = """#include <iostream>
+int main(){
+    int n;
+    std::cin >> n;
+    std::cerr << n << '\\n';
+    CB_BREAK();
+    std::cout << n*n;
+    CB_BREAK();
+}"""
+        snap = snapshot(self.alice, source=source, ref="scratch")
+        run = send(
+            self.client,
+            "start",
+            snapshot=snap.pk,
+            mode="debugger",
+            build="debug",
+            cases=[{"input": "4\n"}],
+            breakpoints=[{"file": "main.cpp", "line": 6}],
+        )
+        self.assertEqual(run.status_code, 200, run.content)
+        run_id = run.json()["id"]
+        pk = dispatcher.claim()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            task = pool.submit(dispatcher.dispatch, pk)
+            deadline = time.monotonic() + 24
+            completed = set()
+            try:
+                while time.monotonic() < deadline and not task.done():
+                    state = self.client.get(f"/api/runs/{run_id}?progress=1").json()
+                    frame = state["result"].get("pause")
+                    if frame and frame["ticket"] not in completed:
+                        command = {
+                            "action": "step" if not completed else "finish",
+                            "ticket": frame["ticket"],
+                        }
+                        self.assertEqual(
+                            send(self.other, run_id + "/debug", **command).status_code, 404
+                        )
+                        self.assertEqual(
+                            send(self.client, run_id + "/debug", **command).status_code, 200
+                        )
+                        # The same command cannot advance the next pause on another tab.
+                        self.assertIn(
+                            send(self.client, run_id + "/debug", **command).status_code, (400, 404)
+                        )
+                        completed.add(frame["ticket"])
+                    time.sleep(0.12)
+            finally:
+                if not task.done():
+                    send(self.client, run_id + "/cancel")
+            task.result(timeout=14)
+        item = Run.objects.get(pk=pk)
+        self.assertEqual(item.verdict, "OBSERVED", item.message)
+        self.assertEqual(item.result["cases"][0]["stdout"], "16")
+        self.assertEqual(completed, {1, 2})
+        self.assertFalse(Evidence.objects.filter(user=self.alice).exists())
+
+    def test_06_stop_in_flight(self):
+        src = snapshot(self.alice, source='int main(){for(;;){asm volatile("");}}')
+        submission = send(self.client, "start", snapshot=src.pk, timeMs=5000)
+        self.assertEqual(submission.status_code, 200, submission.content)
+        pk = dispatcher.claim()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(dispatcher.dispatch, pk)
+            for _ in range(100):
+                if Run.objects.filter(pk=pk, state="running").exists():
+                    break
+                time.sleep(0.12)
+            self.assertEqual(send(self.client, str(pk) + "/cancel").status_code, 200)
+            result.result(timeout=15)
+        item = Run.objects.get(pk=pk)
+        self.assertEqual((item.state, item.verdict), ("cancelled", "CANCELLED"))
+        self.assertFalse(Evidence.objects.exists())

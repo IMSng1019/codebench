@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from django.core import signing
 
 from core.http import Error, check_int, choice
-from core.models import Attempt, Plan, Snapshot
+from core.models import Attempt, Plan, Profile, Snapshot
+from core.roadmap import GOALS
 from curriculum import EXTERNAL, LESSONS, PROBLEMS
 
 from . import memory, meter, network, teaching
@@ -126,6 +127,24 @@ def token_bound(messages):
     return len(canonical(messages).encode()) + 16 * len(messages) + 32
 
 
+def learning_summary(user, scope, subject):
+    """Only public labels and the learner's chosen study settings, never their raw notes."""
+    from core.policy import skill_summary
+
+    settings, _ = Profile.objects.get_or_create(user=user)
+    lines = []
+    if settings:
+        if settings.goal in GOALS:
+            lines.append(f"我的目标　{GOALS[settings.goal]}")
+        if settings.focus in LESSONS:
+            lines.append(f"当前专题　{LESSONS[settings.focus]['title']}")
+        lines.append(f"本次可用时间　{settings.minutes} 分钟")
+    evidence = skill_summary(user, scope, subject)
+    if evidence:
+        lines.append(evidence)
+    return "\n".join(lines)
+
+
 @dataclass
 class Approved:
     user: object
@@ -189,7 +208,7 @@ class Approved:
 
 def build(user, data):
     """Rebuilt within the admission transaction so stale approvals cannot be re-used."""
-    from core.policy import guard_ai, skill_summary, study_allowed
+    from core.policy import guard_ai, study_allowed
 
     # Treat a contest or independent assessment as an account-wide barrier before
     # validating any identifiers (including malformed or missing thread IDs).
@@ -246,8 +265,11 @@ def build(user, data):
             from runs.models import Run
 
             run = Run.objects.select_related("snapshot").get(
-                user=user, snapshot__user=user, snapshot__workspace__user=user,
-                snapshot__workspace__problem_id=subject, pk=uid(material["runId"]),
+                user=user,
+                snapshot__user=user,
+                snapshot__workspace__user=user,
+                snapshot__workspace__problem_id=subject,
+                pk=uid(material["runId"]),
             )
             # Keep local provenance, without sending internal run IDs or other cases to the model.
             labels[-1].update(runId=str(run.pk), version=run.snapshot.version)
@@ -257,10 +279,14 @@ def build(user, data):
         if summary:
             attach("lesson", summary["title"], summary["text"])
     if flag(data, "useSkills"):
-        skills = skill_summary(user, scope, subject)
+        skills = learning_summary(user, scope, subject)
         if skills:
             attach("skills", "本人的技能摘要", skills)
     selected_memories = ids(data.get("memoryIds", []), 5)
+    if flag(data, "suspendMemory"):
+        if selected_memories:
+            raise Error("本轮已停用记忆，请先移除所选记忆。", 409, "stale")
+        labels.append({"kind": "memoryOff", "label": "本轮未使用长期记忆"})
     if selected_memories:
         current = {row.pk: row for row in memory.relevant(user, scope, subject)}
         for pk in selected_memories:
@@ -268,6 +294,7 @@ def build(user, data):
                 raise Error("某条记忆已失效，请刷新材料。", 409, "stale")
             row = current[pk]
             attach("memory", f"{memory.KINDS[row.kind]} #{row.pk}", row.text, tag=memory.source(row))
+            labels[-1]["memoryId"] = row.pk
     candidate_ids = []
     if mode not in teaching.SHIELDED and flag(data, "useCandidates", True):
         offered = published_candidates(user, scope, subject)

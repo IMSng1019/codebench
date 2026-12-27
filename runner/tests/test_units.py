@@ -265,3 +265,62 @@ class PlanningTest(unittest.TestCase):
         self.assertEqual(private_ip("10.17.2.1"), "10.17.2.1")
         with self.assertRaises(Invalid):
             Scheduler().handle("/start", {"id": "unsafe", "command": ["a"]})
+
+    def test_cooperative_observations_are_untrusted(self):
+        from runner.observation import event
+
+        files = {"main.cpp": "int main(){}"}
+        for value in [
+            {"stack": [{"line": 1, "file": "../host.cpp"}]},
+            {"stack": [{"line": 999, "file": "main.cpp"}]},
+            {"stack": [{"line": 1, "file": "main.cpp"}], "command": "arbitrary"},
+            {"stack": [{"line": 1, "file": "main.cpp"}], "values": {"x": "a" * 1000}},
+        ]:
+            self.assertIsNone(event(json.dumps(value).encode(), files))
+        ok = event(json.dumps({"stack": [{"line": 1, "file": "main.cpp"}]}).encode(), files)
+        self.assertEqual(ok["stack"][0]["message"], files["main.cpp"])
+        with self.assertRaises(Invalid):
+            validate_job(
+                job(
+                    "int main(){}",
+                    mode="debugger",
+                    build="debug",
+                    breakpoints=[
+                        {"file": "helper.cpp", "line": 1},
+                    ],
+                )
+            )
+
+    def test_cache_lifetime_and_owner_separation(self):
+        cache = BuildCache(capacity=3, ttl=8)
+        with patch("runner.sandbox.time.monotonic", return_value=1):
+            cache.put("a", "same", b"a")
+            cache.put("b", "same", b"b")
+        with patch("runner.sandbox.time.monotonic", return_value=7):
+            self.assertEqual(cache.get("b", "same"), b"b")
+        with patch("runner.sandbox.time.monotonic", return_value=10):
+            cache.expire()
+            self.assertEqual(cache.bytes, 1)
+            self.assertIsNone(cache.get("a", "same"))
+        with patch("runner.sandbox.time.monotonic", return_value=19):
+            self.assertIsNone(cache.get("b", "same"))
+            self.assertEqual(cache.bytes, 0)
+
+    def test_control_channel_lease_expiry(self):
+        import uuid
+
+        from runner.service import Job
+
+        scheduler = Scheduler()
+        key = str(uuid.uuid4())
+        job_record = Job(owner="a" * 64, lease=1)
+        scheduler.jobs[key] = job_record
+        with self.assertRaises(Invalid):
+            scheduler.handle("/poll", {"id": key, "owner": "b" * 64})
+        with patch("runner.service.time.monotonic", return_value=35):
+            scheduler.collect()
+            self.assertTrue(job_record.cancel.is_set())
+        job_record.result = {"verdict": "CANCELLED"}
+        with patch("runner.service.time.monotonic", return_value=95):
+            scheduler.collect()
+            self.assertFalse(scheduler.jobs)

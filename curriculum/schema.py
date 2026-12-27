@@ -6,6 +6,8 @@ student work, imported statements, settings or any other request input.
 
 from textwrap import dedent, indent
 
+from .practice_goals import PRACTICE_GOALS
+
 READING = "读题与建模"
 CPP = "GNU++17 与实现"
 BASIC = "基础算法与技巧"
@@ -155,19 +157,36 @@ def unit(
         "offline": offline,
         "reading": reading or [],
     }
-    tasks = []
-    for offset, problem in enumerate([guided, *variants]):
-        tasks.append(
-            {
-                **problem,
-                "lesson": key,
-                "independent": offset > 0,
-                "skills": [key, *problem["skills"]],
-                "prerequisites": list(requires),
-                "scope": scope,
-            }
-        )
+    tasks = [_bind(lesson, guided, independent=False)]
+    tasks.extend(_bind(lesson, problem, independent=True) for problem in variants)
     return lesson, tasks
+
+
+def _bind(lesson, problem, *, independent):
+    return {
+        **problem,
+        "lesson": lesson["id"],
+        "independent": independent,
+        "skills": [lesson["id"], *problem["skills"]],
+        "prerequisites": list(lesson["prerequisites"]),
+        "scope": PRACTICE_GOALS.get(problem["id"], lesson["scope"]),
+    }
+
+
+def with_transfers(units, *collections):
+    """Attach reserve tasks by skill, without changing an existing ID or its examples."""
+    known = {lesson["id"] for lesson, _ in units}
+    for collection in collections:
+        if missing := set(collection).difference(known):
+            raise ValueError(f"独立练习没有主课 {sorted(missing)}")
+    result = []
+    for lesson, group in units:
+        key = lesson["id"]
+        additions = [collection[key] for collection in collections if key in collection]
+        variants = [*lesson["variants"], *(exercise["id"] for exercise in additions)]
+        extra = [_bind(lesson, exercise, independent=True) for exercise in additions]
+        result.append(({**lesson, "variants": variants}, [*group, *extra]))
+    return result
 
 
 def index(records) -> dict:

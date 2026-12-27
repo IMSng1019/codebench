@@ -13,6 +13,7 @@ INLINE_REPLACEMENT = re.compile(
     r"(?:将|把)\s*`([^`\r\n]{1,240})`\s*(?:改成|改为|替换为|换成)\s*`([^`\r\n]{1,240})`"
 )
 
+
 @dataclass(frozen=True)
 class Change:
     file: str
@@ -84,7 +85,10 @@ def _plain_edits(text, files):
                 yield {}
                 continue
             yield {
-                "file": path, "line": src.count("\n", 0, index) + 1, "old": old, "new": new,
+                "file": path,
+                "line": src.count("\n", 0, index) + 1,
+                "old": old,
+                "new": new,
                 "why": "从老师的文字建议中定位，请对照上下文确认。",
             }
 

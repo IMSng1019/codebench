@@ -10,7 +10,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from core.http import Error, audit
-from core.models import Snapshot
+from core.models import PersonalProblem, Snapshot
 from core.policy import active_check, active_contest, guard_run, study_allowed
 from curriculum import PROBLEMS
 from runner.bundle import bundle
@@ -34,14 +34,16 @@ from runner.protocol import (
     validate_job,
     validate_program,
 )
+from runner.reduction import integer_list, parse_ranges
 
-from . import transport
+from . import archive, transport
 from .models import Regression, Run, Template, WorkerPulse
 
 ACTIVE = ("compiling", "running", "cancelling")
 PENDING = ("queued", *ACTIVE)
 DAILY_COUNT = 300
 DAILY_SECONDS = 3600
+DAILY_BYTES = 128 * 1024 * 1024
 USER_QUEUE = 3
 TOTAL_QUEUE = 16
 WORKER = "private-node"
@@ -58,7 +60,11 @@ def refresh():
     try:
         active = transport.call("status", {})["active"]
         environments = {
-            key: {"version": env["version"], "image": env["image"]}
+            key: {
+                "version": env["version"],
+                "image": env["image"],
+                "supports": env.get("supports", ["release"]),
+            }
             for key, env in active.items()
             if key in LANGUAGES and env.get("enabled")
         }
@@ -107,6 +113,16 @@ def languages():
     return health()["languages"] or ["cpp17"]
 
 
+@transaction.atomic
+def revoke_language(language):
+    """Don't accept more work while a manager disable is being propagated."""
+    pulse = WorkerPulse.objects.select_for_update().filter(name=WORKER).first()
+    if pulse and language in pulse.environments:
+        pulse.environments.pop(language)
+        pulse.reason = "" if pulse.environments else "隔离节点没有已启用的语言，请联系管理员"
+        pulse.save(update_fields=["environments", "reason"])
+
+
 def uid(value):
     try:
         return uuid.UUID(str(value))
@@ -141,7 +157,14 @@ def target_program(snapshot, name=None, role="main"):
         if isinstance(t, dict) and (t.get("id") == name if name is not None else t.get("role") == role)
     ]
     require(len(targets) == 1, f"请明确选择一个 {role} 目标并核对依赖")
-    return program(targets[0], snapshot.files)
+    selected = program(targets[0], snapshot.files)
+    for target in snapshot.targets:
+        if target is not targets[0]:
+            require(
+                target.get("entry") not in selected["sources"],
+                "目标不能包含另一程序的入口。请将公用代码移到独立头文件或模块。",
+            )
+    return selected
 
 
 def bundle_target(snapshot, name=None):
@@ -228,6 +251,7 @@ def _make_plan(user, snapshot, data, suite=None):
             "property",
             "protocol",
             "queries",
+            "breakpoints",
         ),
     )
     mode = choice(data.get("mode", "cases"), MODES, "测试模式")
@@ -237,7 +261,17 @@ def _make_plan(user, snapshot, data, suite=None):
     programs = {"main": target}
     plan = {
         k: data[k]
-        for k in ("timeMs", "budget", "compare", "seed", "rounds", "property", "protocol", "queries")
+        for k in (
+            "timeMs",
+            "budget",
+            "compare",
+            "seed",
+            "rounds",
+            "property",
+            "protocol",
+            "queries",
+            "breakpoints",
+        )
         if k in data
     }
     plan.update(mode=mode, build=build, programs=programs)
@@ -280,16 +314,26 @@ def _make_plan(user, snapshot, data, suite=None):
             programs["checker"] = target_program(snapshot, data.get("checker"), "checker")
         if mode == "prepare":
             programs["main"] = _expand(target)
-            # Never silently skip saved regression inputs when preparing the final file.
-            cases = validate_cases(plan["cases"], empty=True)
+            # Never allow a client to omit a known-answer sample or regression.
+            supplied = validate_cases(plan["cases"], empty=True)
             problem_id = snapshot.workspace.problem_id
             examples = PROBLEMS.get(problem_id, {}).get("samples", [])
+            if not examples:
+                imported = PersonalProblem.objects.filter(user=user, problem_id=problem_id).first()
+                if imported and imported.revision:
+                    statement = imported.statements.get(user=user, version=imported.revision)
+                    examples = statement.content.get("samples", [])
             saved = Regression.objects.filter(user=user, problem_id=problem_id).order_by("created_at")
-            for case in itertools_cases(examples, saved):
-                if not any(
-                    c["input"] == case["input"] and c["expected"] == case["expected"] for c in cases
-                ):
+            cases, seen = [], set()
+            for case in _required_cases([*snapshot.cases, *examples, *supplied], saved):
+                if case.get("expected") is None:
+                    continue
+                key = case["input"], case["expected"], case.get("group")
+                if key not in seen:
+                    seen.add(key)
                     cases.append(case)
+                require(len(cases) <= 64, "主解复测超过 64 组，请先整理当前用例")
+            require(cases, "主解复测至少需要一组已核对预期输出的样例或回归用例")
             plan["cases"] = cases
     clean = validate_job(plan)
     require(
@@ -299,9 +343,9 @@ def _make_plan(user, snapshot, data, suite=None):
     return clean, previous, source
 
 
-def itertools_cases(examples, saved):
+def _required_cases(examples, saved):
     yield from examples
-    for row in saved:
+    for row in saved.iterator(chunk_size=16):
         yield {"name": row.name, "input": row.input, "expected": row.expected}
 
 
@@ -330,27 +374,29 @@ def restore_plan(run):
     return validate_job({**run.config, "programs": programs})
 
 
-def quota(user, reserved):
+def quota(user, reserved, storage):
     waiting = Run.objects.filter(state__in=PENDING)
     today = Run.objects.filter(user=user, created_at__date=timezone.localdate())
     if waiting.filter(user=user).count() >= USER_QUEUE or waiting.count() >= TOTAL_QUEUE:
         raise Error("测试队列已满，请等待已有任务结束。", 429, "run_queue")
-    if (
-        today.count() >= DAILY_COUNT
-        or (today.aggregate(total=Sum("reserved_ms"))["total"] or 0) + reserved > DAILY_SECONDS * 1000
-    ):
+    totals = today.aggregate(total=Sum("reserved_ms"), size=Sum("storage_bytes"))
+    if today.count() >= DAILY_COUNT or (totals["total"] or 0) + reserved > DAILY_SECONDS * 1000:
         raise Error("今日自测次数或可用运行时间不足，请缩短预算或明天继续。", 429, "run_budget")
+    if storage + (totals["size"] or 0) > DAILY_BYTES:
+        raise Error("今日运行记录存储配额不足。请减少输入或明天再试。", 429, "run_storage")
 
 
 @transaction.atomic
 def enqueue(user, data, suite=None):
     token = uid(data["token"]) if "token" in data else None
+    fingerprint = _hash({"request": data, "suite": str(suite.pk) if suite else None})
     if token:
         existing = visible_runs(user).filter(token=token).first()
         if existing:
             require(
                 existing.snapshot_id == data.get("snapshot")
-                and existing.mode == data.get("mode", "cases"),
+                and existing.mode == data.get("mode", "cases")
+                and (not existing.request_digest or existing.request_digest == fingerprint),
                 "请求标识已用于其他任务",
             )
             return existing
@@ -365,8 +411,14 @@ def enqueue(user, data, suite=None):
         lang = source_code["language"]
         if lang not in ready["languages"]:
             raise Unavailable(f"目标 {source_code['id']} 需要的 {lang} 运行环境尚未启用")
+    env = ready["environments"][plan["programs"]["main"]["language"]]
+    needed = "observe" if plan["mode"] == "debugger" else plan["build"]
+    if needed not in env.get("supports", ["release"]):
+        raise Unavailable("本语言的诊断构建未通过隔离环境自检")
     reserved = plan["budget"] * 1000
-    quota(user, reserved)
+    compact = compact_plan(plan)
+    storage = len(json.dumps(compact)) + MAX_PAYLOAD
+    quota(user, reserved, storage)
     run = Run.objects.create(
         user=user,
         snapshot=snapshot,
@@ -376,7 +428,9 @@ def enqueue(user, data, suite=None):
         build=plan["build"],
         token=token,
         target=plan["programs"]["main"]["id"],
-        config=compact_plan(plan),
+        config=compact,
+        request_digest=fingerprint,
+        storage_bytes=storage,
         total=plan.get("rounds", len(plan["cases"])),
         reserved_ms=reserved,
     )
@@ -387,6 +441,19 @@ def enqueue(user, data, suite=None):
         suite.save()
     audit(user, "run.queued", run.mode)
     return run
+
+
+def check_reference(ref, data, answer):
+    """Known cooling experiments have an independent definition in the lesson."""
+    if ref != "cooling" and not ref.startswith("lab:multi:"):
+        return
+    source = parse_ranges(data)
+    require(source and all(-100 <= x <= 100 for x in source.values), "输入不符合降温题的合法范围")
+    desc = [0]
+    for i in range(1, len(source.values)):
+        desc.append(desc[-1] + (source.values[i] < source.values[i - 1]))
+    expected = [desc[right - 1] - desc[left - 1] for left, right in source.queries]
+    require(integer_list(answer) == expected, "慢解与站内降温题定义不符，先检查慢解")
 
 
 @transaction.atomic
@@ -400,6 +467,7 @@ def save_regression(user, run_id, data):
         ce and ce.get("validated") and ce["slow"]["verdict"] == "OK", "只能保存有合法输入的对拍证据"
     )
     problem_id = source.snapshot.workspace.problem_id
+    check_reference(problem_id, ce["input"], ce["slow"]["stdout"])
     key = _hash(ce["input"])
     name = text(data.get("name") or "反例回归", 160, "用例名称")
     notes = text(data.get("notes", ""), 800, "核对说明")
@@ -413,7 +481,15 @@ def save_regression(user, run_id, data):
             "input": ce["input"],
             "expected": ce["slow"]["stdout"],
             "notes": notes,
-            "provenance": {"seed": ce.get("seed"), "failure": ce["verdict"]},
+            "provenance": {
+                "seed": ce.get(
+                    "seed",
+                    source.source.result.get("counterexample", {}).get("seed")
+                    if source.source_id and source.source.user_id == user.pk
+                    else None,
+                ),
+                "failure": ce["verdict"],
+            },
         },
     )
     require(row.expected == ce["slow"]["stdout"], "这个输入已有不同的预期，请先核对慢解")
@@ -425,7 +501,7 @@ def save_regression(user, run_id, data):
 
 def export_data(user):
     data = []
-    for row in Regression.objects.filter(user=user):
+    for row in Regression.objects.filter(user=user).select_related("source__snapshot"):
         data.append(
             {
                 "kind": "regression",
@@ -434,10 +510,14 @@ def export_data(user):
                 "input": row.input,
                 "expected": row.expected,
                 "notes": row.notes,
-                "provenance": row.provenance,
+                "provenance": {
+                    key: value for key, value in row.provenance.items() if key in ("seed", "failure")
+                },
+                "archive": archive.outcome(row.source, user.pk, "regression")
+                or row.provenance.get("archive", {}),
             }
         )
-    for row in Template.objects.filter(user=user):
+    for row in Template.objects.filter(user=user).select_related("latest__snapshot"):
         data.append(
             {
                 "kind": "template",
@@ -445,6 +525,7 @@ def export_data(user):
                 "name": row.name,
                 "example": row.example,
                 "cases": row.cases,
+                "archive": archive.outcome(row.latest, user.pk, "template") or row.archive,
             }
         )
     return data
@@ -460,10 +541,12 @@ def import_data(user, data, preview=True):
     try:
         for item in data:
             require(isinstance(item, dict), "无效的自测数据")
-            ref = text(item.get("problem"), 240, "题目标识")
+            ref = text(item.get("problem"), 960, "题目标识")
+            require(len(ref) <= 240, "题目标识过长")
             name = text(item.get("name"), 160, "验证名称")
             require(ref and name, "题目标识和验证名称不能为空")
             kind = choice(item.get("kind"), ("regression", "template"), "自测数据类型")
+            history = archive.validated(item.get("archive", {}), kind)
             if kind == "regression":
                 sample = text(item.get("input"), MAX_INPUT, "反例输入")
                 values = {
@@ -478,7 +561,7 @@ def import_data(user, data, preview=True):
                     number(provenance["seed"], 0, 2147483647, "种子")
                 if provenance.get("failure") is not None:
                     text(provenance["failure"], 32, "原失败类型")
-                values["provenance"] = provenance
+                values["provenance"] = {**provenance, "archive": history}
                 key = {"problem_id": ref, "digest": _hash(sample)}
                 model = Regression
             else:
@@ -488,7 +571,12 @@ def import_data(user, data, preview=True):
                     example["role"] == "main" and all(c["expected"] is not None for c in cases),
                     "模板必须使用主解并提供预期输出",
                 )
-                values = {"example": example, "target": example["id"], "cases": cases}
+                values = {
+                    "example": example,
+                    "target": example["id"],
+                    "cases": cases,
+                    "archive": history,
+                }
                 key = {"problem_id": ref, "name": name}
                 model = Template
             unique = (kind, _hash(key))

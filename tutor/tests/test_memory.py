@@ -41,6 +41,68 @@ class MemoryTests(TutorCase):
             self.assertEqual(response.status_code, 400)
         self.assertFalse(Memory.objects.exists())
 
+    def test_no_memory_this_turn_blocks_conflicting_authorization_and_review_save(self):
+        item = self.create()
+        refused = post(
+            self.client,
+            "preview",
+            thread=self.thread.pk,
+            model=self.model.pk,
+            mode="full",
+            suspendMemory=True,
+            memoryIds=[item["id"]],
+        )
+        self.assertEqual(refused.status_code, 409)
+        with provider("已收到本次请求。") as sent:
+            frames = decoded(self.start(mode="rephrase", suspendMemory=True))
+        self.assertNotIn(STYLE, str(sent))
+        turn_id = frames[0]["turn"]
+        denied = post(
+            self.client,
+            "memory",
+            action="create",
+            confirmed=True,
+            thread=self.thread.pk,
+            turn=turn_id,
+            kind="preference",
+            text="偏好状态表。",
+        )
+        self.assertEqual(denied.status_code, 400)
+        denied = post(
+            self.client,
+            f"turns/{turn_id}",
+            action="review",
+            confirmed=True,
+            cause="边界",
+            evidence="首日",
+            next="先手算",
+            memory={"kind": "method", "text": "先手算", "confirmed": True},
+        )
+        self.assertEqual(denied.status_code, 400)
+        self.assertEqual(Memory.objects.filter(user=self.user).count(), 1)
+
+    def test_show_only_still_authorized_version_of_memory(self):
+        memo = self.create()
+        self.turn(memoryIds=[memo["id"]])
+        path = f"threads/{self.thread.pk}"
+        labels = get(self.client, path).json()["turns"][0]["labels"]
+        self.assertIn(STYLE, str(labels))
+        self.assertNotIn(STYLE, str(Turn.objects.get().labels))
+        post(self.client, "memory", action="delete", id=memo["id"], updated=memo["updated"])
+        labels = get(self.client, path).json()["turns"][0]["labels"]
+        self.assertNotIn(STYLE, str(labels))
+        self.assertIn("已失效", str(labels))
+
+    def test_goals_and_skills_are_attached_only_after_selection(self):
+        with provider("这是本题的口头讲解。") as seen:
+            decoded(self.start(mode="rephrase"))
+        self.assertNotIn("我的目标", str(seen))
+        with provider("已参考本次时间。") as seen:
+            decoded(self.start(mode="rephrase", useSkills=True))
+        self.assertIn("我的目标", str(seen))
+        self.assertIn("本次可用时间", str(seen))
+        self.assertNotIn(self.user.username, str(seen))
+
     def test_authorized_memory_across_model_device_and_scope(self):
         row = self.create()
         new = Client()

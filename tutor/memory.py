@@ -9,6 +9,7 @@ from django.utils.dateparse import parse_datetime
 
 from core.http import Error, api, check_int, choice
 from core.models import Attempt, PersonalProblem, Statement
+from core.roadmap import CAUSES
 from curriculum import LESSONS, PROBLEMS
 
 from .checks import flag, items, text
@@ -58,7 +59,7 @@ def public(row):
 
 
 def related_skills(user, scope, subject):
-    if scope == "lesson":
+    if scope in ("lesson", "map"):
         return [subject] if subject in LESSONS else []
     if subject in PROBLEMS:
         return PROBLEMS[subject]["skills"]
@@ -93,7 +94,9 @@ def invalidate(user, memory_ids):
     threads = Thread.objects.filter(user=user)
     for thread in threads.exclude(summary_sources=[]).only("id", "summary_sources").iterator():
         if any(t.startswith(tags) for t in thread.summary_sources):
-            threads.filter(pk=thread.pk).update(summary="", summary_sources=[], revision=F("revision")+1)
+            threads.filter(pk=thread.pk).update(
+                summary="", summary_sources=[], revision=F("revision") + 1
+            )
     turns = Turn.objects.filter(thread__user=user, reusable=True).exclude(sources=[])
     revoked = [
         pk
@@ -209,7 +212,7 @@ def settings_data(user):
             entry.problem_id,
             {
                 "id": entry.problem_id,
-                "cause": entry.cause,
+                "cause": CAUSES.get(entry.cause, entry.cause),
                 "skills": entry.skill_ids or PROBLEMS.get(entry.problem_id, {}).get("skills", []),
             },
         )
@@ -245,6 +248,16 @@ def memories(request):
             if data.get("thread") is not None:
                 origin = Thread.objects.get(pk=check_int(data["thread"]), user=user)
                 guard_ai(user, origin.scope, origin.subject)
+            if data.get("turn") is not None:
+                turn = Turn.objects.get(
+                    thread__user=user,
+                    thread=origin,
+                    pk=check_int(data["turn"]),
+                    usage__status="done",
+                    usage__user=user,
+                )
+                if any(item["kind"] == "memoryOff" for item in turn.labels):
+                    raise Error("本次讲题暂停了记忆。")
             create(user, data, origin=origin)
         elif action == "toggle":
             active = flag(data, "enabled")

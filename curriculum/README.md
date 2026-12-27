@@ -31,3 +31,34 @@ LESSONS 与 PROBLEMS 分别是 `dict[str, Lesson]`、`dict[str, Problem]`。EXTE
 ## 内容维护
 
 课程文件由独立的 unit 组成。每个单元显式给出导入问题、解法、反例、状态表、理解检查和至少两份不同情境的练习。帮助函数只组织字段、补齐代码外壳和格式化样例，不根据章序生成课程。校验与参考解测试见 [覆盖报告](../docs/COURSE_COVERAGE.md)。
+
+
+## 新增或修订练习
+
+- 每节现有课有一题引导练习、至少两题独立变式。新增情境可在对应单元定义，也可以在 `transfer_*.py` 里按主课 ID 补充。后者由 `with_transfers` 合并，不改动原有 ID。
+- `practice_goals.py` 写每道题专属的适用场景和迁移差异。学习模式下老师可以解释推荐理由。独立检测不下发这个字段。
+- `LESSON_EXPOSURES` 和 `PROBLEM_EXPOSURES` 是“已直接讲解其他某题”的映射，键为来源课程或练习 ID，值为受到影响的独立题 ID 列表。例如已做过设备分段的同题推演，就不宜再把同一情境当作全新的盲测。
+- `requirements.py` 从需求列出首阶段技能、原站编号与阅读范围，只用于检查覆盖。修改内容不能仅从检查表中删除相应要求。需要新增可选阅读时，先核对目标主机、路径与授权范围。
+- `oracle_cases.py`、`small_cases.py` 只供离线校验教材使用。增加新程序时配一份独立推导、朴素枚举或已知结果的规模检查，不要复制程序里的关键逻辑作为唯一预期。它们不出现在浏览器、站内自测记录或老师的请求材料中。
+
+## 本地静态检查
+
+在仓库根目录运行下列命令。默认输出课程、站内题和额外测试输入的数量与摘要，出现覆盖缺口时返回非零状态。`--json` 增加每课明细，`--table` 生成覆盖报告所用的表格。统计本身不会编译或执行程序。
+
+```sh
+python -X utf8 -m unittest curriculum.test_catalog
+python -X utf8 -m curriculum
+python -X utf8 -m curriculum --json
+python -X utf8 -m curriculum --table
+```
+
+## 离线教材验证
+
+仅在独立 Linux 容器环境校验随仓库审查的教材源码。以下命令使用固定摘要的 GCC 镜像，预先获取基础镜像后，运行阶段使用断网、无特权、只读容器，按题编译一次，逐组单独启动程序。没有工作区挂载。不要将学员源码、外部导入、凭据或数据库放进构建上下文。
+
+```sh
+docker build -t codebench-lessons:verify -f curriculum/Dockerfile.verify curriculum
+docker run --rm --network none --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:exec,size=256m,mode=1777 --memory 768m --cpus 2 --pids-limit 80 codebench-lessons:verify python3 -B -m curriculum.verify_cpp
+```
+
+校验脚本拒绝外部入参，不接收文件路径、命令、用户代码或 API 请求。只有在全部程序都通过后才输出内容与运行输入的摘要，便于和静态报告交叉核对。运行条件不符时应先检查容器配置，不得改为在宿主执行。正式站内运行必须走专用隔离运行器，详见 [运行器说明](../docs/RUNNER.md)。

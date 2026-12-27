@@ -9,7 +9,7 @@ from django.test import Client, TestCase, TransactionTestCase
 
 from core.http import Error
 from core.models import Snapshot, Workspace
-from core.policy import apply_files
+from core.policy import apply_files, record_result
 from core.workspaces import read_archive
 
 from .test_auth import send
@@ -23,6 +23,18 @@ def opened(client, **extra):
 
 
 class Workspaces(TestCase):
+    def test_pass_badge_belongs_to_a_snapshot(self):
+        original = opened(self.client)
+        snapshot = Snapshot.objects.get(pk=original["id"])
+        record_result(self.user, snapshot, "aaa", True, [])
+        self.assertTrue(send(self.client, "workspaces/open", ref="library").json()["verified"])
+        original["files"]["main.cpp"] = "int main() { return 1; }"
+        self.assertEqual(send(self.client, "workspaces/save", **original).status_code, 200)
+        self.assertFalse(send(self.client, "workspaces/open", ref="library").json()["verified"])
+        self.assertEqual(snapshot.attempt.pk, opened(self.client)["attempt"])
+        record_result(self.user, Snapshot.objects.get(pk=opened(self.client)["id"]), "bbb", True, [])
+        self.assertTrue(send(self.client, "workspaces/open", ref="library").json()["verified"])
+
     def setUp(self):
         self.user = User.objects.create_user("user")
         self.client.force_login(self.user)

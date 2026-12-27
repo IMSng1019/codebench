@@ -14,6 +14,7 @@ SECRET = re.compile(
     r"(?:api[-_ ]?key|authorization|password|passwd|sessionid|cb_session|cookie|access[-_ ]?token|"
     r"refresh[-_ ]?token|client[-_ ]?secret|csrfmiddlewaretoken|x-csrftoken)\b['\"]?\s*[:=]\s*\S+)"
     r"|-----BEGIN [^-]{0,30}PRIVATE KEY-----|(?:密码|密钥|令牌)\s*(?:为|是|[:：=])\s*\S+"
+    r"|https?://[^/\s:@]{1,128}:[^/\s@]+@|[?&](?:token|auth|secret|session|ticket|cookie|sig)=[^&\s]+"
 )
 SCOPES = ("problem", "lesson", "review", "map")
 

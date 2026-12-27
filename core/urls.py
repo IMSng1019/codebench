@@ -1,8 +1,12 @@
 from django.urls import path
 
-from . import auth, contests, learning, personal, problems, workspaces
+from . import archive, auth, contests, learning, personal, problems, workspaces
 
 urlpatterns = [
+    path("help/context", learning.context_help),
+    path("archive/export", archive.export_archive),
+    path("archive/import", archive.import_archive),
+    path("workspaces/validate", workspaces.validate),
     path("preferences", personal.preferences),
     path("notebook", personal.notebook),
     path("contests", contests.listing),

@@ -42,6 +42,8 @@ def export_data(user, chats=False, memories=False):
             for thread in Thread.objects.filter(user=user).order_by("pk").prefetch_related("turns")
         ]
     if memories:
+        if Memory.objects.filter(user=user, origin__isnull=False).exclude(origin__user=user).exists():
+            raise Error("记忆来源和账号不匹配，未导出。", 403)
         archive["memories"] = [
             {
                 "key": str(row.external_id),

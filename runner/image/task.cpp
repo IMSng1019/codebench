@@ -85,6 +85,19 @@ static void check_isolation() {
     std::ifstream cpu("/sys/fs/cgroup/cpu.max");
     long count, period;
     if (!(cpu >> count >> period) || count > period || period <= 0) refuse("cpu quota");
+    // A disconnected network namespace is mandatory even before the child
+    // installs its independent socket-denying syscall filter.
+    std::ifstream network("/proc/net/dev");
+    bool loopback = false;
+    std::string device;
+    while (std::getline(network, device)) {
+        size_t delimiter = device.find(':');
+        if (delimiter == string::npos) continue;
+        size_t start = device.find_first_not_of(" \t");
+        if (device.substr(start, delimiter-start) != "lo") refuse("network namespace");
+        loopback = true;
+    }
+    if (!loopback) refuse("network state");
     std::ifstream status("/proc/self/status");
     string line;
     bool no_caps = false;
@@ -178,19 +191,29 @@ static bool oom() {
 int main() {
     check_isolation();
     string stage = field(16), language = field(16), build = field(16), entry = field(192);
-    unsigned timeout = number(30000), count = number(48);
+    const bool observing = stage == "observe";
+    unsigned timeout = number(observing ? 180000 : 30000), count = number(observing ? 50 : 48);
     bool compile = stage == "compile", py = language == "python3";
-    if ((!compile && stage != "execute" && stage != "symbols") ||
+    if ((!compile && !observing && stage != "execute" && stage != "symbols" && stage != "flush") ||
         (!py && language != "cpp17" && language != "cpp20") ||
-        (build != "release" && build != "debug" && build != "asan" && build != "ubsan") ||
+        (build != "release" && build != "debug" && build != "asan" && build != "ubsan" &&
+         build != "observe" && build != "flush") ||
         timeout < 100 || !count) refuse("configuration");
+    rlimit core{}, fsize{}, descriptors{}, cpu{};
+    if (getrlimit(RLIMIT_CORE, &core) || core.rlim_max ||
+        getrlimit(RLIMIT_FSIZE, &fsize) || fsize.rlim_max > 12 * MiB ||
+        getrlimit(RLIMIT_NOFILE, &descriptors) || descriptors.rlim_max > 128 ||
+        getrlimit(RLIMIT_CPU, &cpu) || cpu.rlim_max > (compile ? 26u : 6u) ||
+        (!compile && limit_value("memory.max") > 256 * MiB)) refuse("resource limits");
     vector<string> sources;
     unsigned total = 0;
     for (unsigned i = 0; i < count; ++i) {
         string path = field(192), data = field(12 * MiB);
         total += data.size();
-        bool executable = !py && !compile;
-        if (total > 12 * MiB || (executable && (path != "program.bin" || count != 1)))
+        bool metadata = observing && (path == "cb-input.dat" || path == "cb-break.dat");
+        bool executable = !py && !compile && !metadata;
+        if (total > (observing ? 15 : 12) * MiB ||
+            (executable && (path != "program.bin" || count != (observing ? 3u : 1u))))
             refuse("payload");
         save(path, std::move(data), executable);
         auto dot = path.rfind('.');
@@ -205,12 +228,20 @@ int main() {
                 "-pipe", "-I.", "-fmax-errors=16", "-fdiagnostics-color=never",
                 "-o", "program.bin"};
         if (build == "release") args.push_back("-O2");
+        else if (build == "flush") args.insert(args.end(), {
+            "-O2", "/usr/local/lib/cbflush.o"
+        });
         else {
             args.insert(args.end(), {"-O0", "-g", "-fno-omit-frame-pointer", "-DLOCAL", "-no-pie"});
             if (build == "asan") args.push_back("-fsanitize=address");
             if (build == "ubsan") args.push_back("-fsanitize=undefined");
             if (build == "debug") args.insert(args.end(), {
                 "-fsanitize-coverage=trace-pc", "/usr/local/lib/cbtrace.o"
+            });
+            if (build == "observe") args.insert(args.end(), {
+                "-fsanitize-coverage=trace-pc", "-DCODEBENCH_OBSERVE",
+                "-include", "/usr/local/lib/cbobserve.hpp", "/usr/local/lib/cbobserve.o",
+                "/usr/lib/gcc/x86_64-linux-gnu/14/libbacktrace.a"
             });
         }
         args.insert(args.end(), sources.begin(), sources.end());
@@ -222,7 +253,13 @@ int main() {
     } else if (py) {
         if (std::find(sources.begin(), sources.end(), "./" + entry) == sources.end())
             refuse("entry");
-        args = {"/usr/local/bin/python3", "-E", "-B", "-s", "-S", "./" + entry};
+        if (observing) args = {"/usr/local/bin/python3", "-I", "-B", "-S",
+                               "/usr/local/lib/cbobserve.py", "./" + entry};
+        else {
+            args = {"/usr/local/bin/python3", "-E", "-B", "-s", "-S"};
+            if (stage == "flush") args.push_back("-u");
+            args.push_back("./" + entry);
+        }
     } else {
         args = {"./program.bin"};
     }
@@ -235,6 +272,12 @@ int main() {
     if (child < 0) refuse("fork");
     if (child == 0) {
         if (setpgid(0, 0) || (compile && dup2(2, 1) < 0)) refuse("child");
+        if (observing) {
+            if (dup2(0, 10) < 0) refuse("debug channel");
+            int data = open("cb-input.dat", O_RDONLY | O_NOFOLLOW);
+            if (data < 0 || dup2(data, 0) < 0) refuse("debug input");
+            close(data);
+        }
         restrict_child();
         execv(argv[0], argv.data());
         refuse("missing executable");

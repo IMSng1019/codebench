@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from core.http import Error, api, check_int, choice
-from core.policy import guard_ai, skill_summary
+from core.policy import guard_ai
 
 from . import consent, memory, meter, patching, teaching
 from .checks import flag, text, topic
@@ -62,7 +62,7 @@ def authorized_files(turn):
     }
 
 
-def public_turn(turn, offers):
+def public_turn(turn, offers, current_memories):
     billing = turn.usage
     status = billing.status if billing else "imported"
     reply = teaching.ACTION.sub("", turn.answer).strip()
@@ -82,6 +82,14 @@ def public_turn(turn, offers):
         reply = "\n\n".join(
             f"## {index + 1} {teaching.STEPS[index]}\n{body}" for index, body in enumerate(steps)
         )
+    labels = []
+    for label in turn.labels:
+        if label["kind"] == "memory":
+            item = current_memories.get(label.get("memoryId"))
+            active = item and turn.reusable and memory.source(item) in turn.sources
+            detail = item.text if active else "已失效"
+            label = {**label, "label": f"{label['label']} · {detail}"}
+        labels.append(label)
     return {
         "id": turn.pk,
         "mode": turn.mode,
@@ -92,7 +100,7 @@ def public_turn(turn, offers):
         "status": status,
         "error": MESSAGES.get(status, ""),
         "level": turn.level,
-        "labels": turn.labels,
+        "labels": labels,
         "created": turn.created.isoformat(),
         "model": f"{billing.provider} · {billing.name}" if billing else "导入的对话",
         "tokens": billing.tokens if billing else None,
@@ -126,7 +134,7 @@ def options(request):
         "files": consent.source_files(snapshot),
         "language": consent.LANGUAGES.get(snapshot.language) if snapshot else None,
         "version": snapshot.version if snapshot else None,
-        "skills": skill_summary(user, scope, subject),
+        "skills": consent.learning_summary(user, scope, subject),
         "memories": [memory.public(row) for row in memory.relevant(user, scope, subject)],
         "memoryEnabled": memory.enabled(user),
     }
@@ -178,12 +186,15 @@ def read_thread(request, pk):
         page = page.filter(pk__lt=int(before))
     turns = list(page.order_by("-pk")[:13])
     offers = consent.published_candidates(request.user, thread.scope, thread.subject) if turns else []
+    current_memories = {
+        row.pk: row for row in memory.relevant(request.user, thread.scope, thread.subject)
+    }
     return {
         **public_thread(thread),
         "draft": thread.draft,
         "summary": thread.summary,
         "suggestion": summary_suggestion(thread),
-        "turns": [public_turn(turn, offers) for turn in reversed(turns[:12])],
+        "turns": [public_turn(turn, offers, current_memories) for turn in reversed(turns[:12])],
         "more": len(turns) > 12,
     }
 

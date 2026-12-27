@@ -111,13 +111,14 @@ def frame(*strings):
 
 
 _LOCATION = re.compile(
-    r"(?P<file>[\w./+() -]+\.(?:cpp|cc|cxx|h|hpp|hxx|hh|py)):(?P<line>\d{1,7})(?::(?P<col>\d{1,7}))?"
+    r"\.(?:cpp|cc|cxx|h|hpp|hxx|hh|py)(?P<end>:)(?P<line>[0-9]{1,7})(?::(?P<col>[0-9]{1,7}))?"
 )
-_PY_LOCATION = re.compile(r'File "(?P<file>[\w./+() -]+\.py)", line (?P<line>\d{1,7})')
+_PY_LOCATION = re.compile(r'\.py(?P<end>"), line (?P<line>[0-9]{1,7})')
 
 
 def locations(message, files):
     items = []
+    declared = sorted(files, key=len, reverse=True)
     for row in message.splitlines():
         # Avoid pathological scanning of untrusted, megabyte-long diagnostics.
         if "." not in row or (":" not in row and "line " not in row):
@@ -126,12 +127,20 @@ def locations(message, files):
         match = _LOCATION.search(row) or _PY_LOCATION.search(row)
         if not match:
             continue
-        file = match["file"].strip().removeprefix("/work/").removeprefix("./")
-        if file not in files:
-            # Symbolized stacks prefix the filename with a function name.
-            file = next(
-                (f for f in files if file.endswith(" /work/" + f) or file.endswith(" " + f)), ""
-            )
+        before = row[: match.start("end")]
+        # Resolve only known filenames; no path in a compiler diagnostic
+        # ever becomes a filesystem lookup or a link to another workspace.
+        file = ""
+        for name in declared:
+            if before.endswith(name):
+                prefix = before[: -len(name)]
+                if prefix.endswith("./"):
+                    prefix = prefix[:-2]
+                if prefix.endswith("/work/"):
+                    prefix = prefix[:-6]
+                if not prefix or prefix.endswith((" ", '"', "\t", ":")):
+                    file = name
+                    break
         if file:
             items.append(
                 {

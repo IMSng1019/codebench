@@ -30,7 +30,9 @@ def allowed(usage, user, session_key, scope, subject):
     now = timezone.now()
     records = Usage.objects.filter(pk=usage.pk, user=user, user__is_active=True)
     if usage.purpose == "teach":
-        records = records.filter(model__enabled=True, model__grant__user=user, model__grant__enabled=True)
+        records = records.filter(
+            model__enabled=True, model__grant__user=user, model__grant__enabled=True
+        )
     else:
         records = records.filter(user__is_staff=True)
     live = records.values_list("status", flat=True).first()
@@ -86,7 +88,7 @@ def finish(approved, turn, usage, outcome, answer, actual):
     Turn.objects.filter(pk=turn.pk, thread__user=approved.user).update(
         answer=answer,
         level=turn.level,
-        reusable=row.status in ("done", "clipped", "interrupted", "cancelled", "timeout"),
+        reusable=row.status in ("done", "clipped", "interrupted", "cancelled", "timeout", "network"),
     )
     audit(
         approved.user,

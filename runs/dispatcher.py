@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import json
 import threading
 from datetime import timedelta
 
@@ -12,7 +13,7 @@ from django.utils import timezone
 
 from core.http import Error, audit
 from core.policy import guard_run, record_regression, record_result
-from runner.protocol import Invalid, Unavailable
+from runner.protocol import MAX_PAYLOAD, Invalid, Unavailable
 
 from . import transport
 from .models import Regression, Run
@@ -30,6 +31,29 @@ def _get(pk):
     return Run.objects.select_related(
         "user", "snapshot__attempt", "snapshot__workspace", "previous__workspace", "source"
     ).get(pk=pk)
+
+
+def _lease(pk):
+    # Polling a large project must not deserialize every private source file or
+    # the original counterexample twice per second.
+    return (
+        Run.objects.select_related(
+            "user", "snapshot__attempt", "snapshot__workspace", "previous__workspace"
+        )
+        .defer(
+            "config",
+            "result",
+            "snapshot__files",
+            "snapshot__cases",
+            "snapshot__targets",
+            "snapshot__folders",
+            "previous__files",
+            "previous__cases",
+            "previous__targets",
+            "previous__folders",
+        )
+        .get(pk=pk)
+    )
 
 
 @transaction.atomic
@@ -112,7 +136,21 @@ def _evidence(job):
             expected=case["expected"],
             repaired__isnull=True,
         ).update(repaired=job)
-        if repaired:
+        # Reopening a lab under another random ID does not re-award the same evidence.
+        already = False
+        if repaired and job.snapshot.workspace.problem_id.startswith("lab:multi:"):
+            already = (
+                Regression.objects.filter(
+                    user=job.user,
+                    problem_id__startswith="lab:multi:",
+                    input=case["input"],
+                    expected=case["expected"],
+                    repaired__isnull=False,
+                )
+                .exclude(repaired=job)
+                .exists()
+            )
+        if repaired and not already:
             record_regression(job.user, job.snapshot, str(job.source_id))
 
 
@@ -127,9 +165,12 @@ def finish(pk, state, result):
         job.state = "cancelling"
     if job.state == "cancelling" or state == "cancelled":
         state, result = "cancelled", {"verdict": "CANCELLED", "message": "运行已停止"}
+    if len(json.dumps(result)) > MAX_PAYLOAD:
+        state, result = "error", {"verdict": "ERROR", "message": "测试报告超出存储限额，请减少用例"}
     now = timezone.now()
     job.state = state
     job.result = result
+    job.storage_bytes = len(json.dumps(job.config)) + len(json.dumps(result))
     job.updated_at = job.finished_at = now
     job.reserved_ms = min(
         job.reserved_ms, max(1000, int((now - job.started_at).total_seconds() * 1000))
@@ -144,6 +185,7 @@ def finish(pk, state, result):
             "updated_at",
             "finished_at",
             "reserved_ms",
+            "storage_bytes",
             "message",
             "verdict",
             "done",
@@ -162,6 +204,7 @@ def _update(pk, status):
         state=status["state"],
         done=status["done"],
         total=status["total"],
+        result={"pause": status["pause"]} if status.get("pause") else {},
     )
 
 
@@ -185,13 +228,18 @@ def dispatch(pk, stop=None):
                 terminal = True
                 finish(pk, status["state"], status["result"])
                 return
-            progress = status["state"], status["done"], status["total"]
+            progress = (
+                status["state"],
+                status["done"],
+                status["total"],
+                (status.get("pause") or {}).get("ticket"),
+            )
             now = timezone.now()
             if progress != last or now - last_time > timedelta(seconds=5):
                 _update(pk, status)
                 last, last_time = progress, now
             stop.wait(0.4)
-            current = _get(pk)
+            current = _lease(pk)
             cancel = stop.is_set() or current.state not in ("compiling", "running")
             try:
                 _authorize(current)

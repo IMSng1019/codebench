@@ -1,0 +1,31 @@
+[Unit]
+Description=CodeBench isolated execution node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=cb-node
+Group=cb-node
+WorkingDirectory=/opt/codebench-node
+EnvironmentFile=/etc/codebench-node/node.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3.13 -m runner.service
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=40
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

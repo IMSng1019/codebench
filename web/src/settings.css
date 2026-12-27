@@ -1,0 +1,3 @@
+.prefs-layout{display:grid;grid-template-columns:215px minmax(0,1fr);gap:20px;align-items:start}.prefs-tabs.card{padding:10px}.prefs-tabs button{justify-content:flex-start;gap:10px;padding:12px 15px}.admin-tabs{margin-bottom:18px}
+.prefs-layout>.stack>.card{gap:19px}.settings-page .form-grid{gap:20px}.settings-page .row.wrap{gap:15px}
+@media(max-width:760px){.prefs-layout{grid-template-columns:1fr}.prefs-tabs.card{flex-direction:row;overflow:auto}.prefs-tabs button{padding:6px 9px}.prefs-tabs svg{display:none}.admin-tabs button{font-size:12px}.admin-tabs svg{display:none}}

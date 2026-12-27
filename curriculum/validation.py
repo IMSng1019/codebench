@@ -3,6 +3,7 @@
 import re
 from graphlib import CycleError, TopologicalSorter
 
+from .requirements import READING_URLS, REQUIRED, REQUIRED_EXTERNAL
 from .schema import ICPC
 
 RULE_REFERENCES = {
@@ -22,6 +23,20 @@ def _text(value):
 
 def _lines(values, minimum=1):
     return isinstance(values, list) and len(values) >= minimum and all(map(_text, values))
+
+
+def _check_markup(key, record, fields):
+    """Avoid losing template arguments in the HTML-disabled Markdown renderer."""
+    for field in fields:
+        texts = record.get(field, "")
+        if not isinstance(texts, list):
+            texts = [texts]
+        for text in texts:
+            if not isinstance(text, str):
+                continue
+            plain = re.sub(r"`[^`]*`", "", text)
+            if re.search(r"</?[a-zA-Z][a-zA-Z0-9-]*>|\b\w+\*\w+\*\w+", plain):
+                yield f"{key} 的 {field} 可能被 Markdown 误读，请把代码放入反引号内"
 
 
 def _quiz_ok(item):
@@ -56,6 +71,11 @@ def _metadata(key, record, lessons):
 
 
 def _lesson(key, lesson, problems):
+    yield from _check_markup(
+        key,
+        lesson,
+        ("prediction", "predictionAnswer", "steps", "proof", "complexity", "pitfall", "offline"),
+    )
     for field in ("chapter", "prediction", "predictionAnswer", "proof", "complexity", "pitfall"):
         if not _text(lesson.get(field)):
             yield f"{key} 缺少 {field}"
@@ -65,7 +85,9 @@ def _lesson(key, lesson, problems):
         yield f"{key} 缺少逐步讲解或检索词"
     if not _quiz_ok(lesson.get("quiz")):
         yield f"{key} 理解检查缺题、答案或解析"
-    trace = lesson.get("trace") or {}
+    trace = lesson.get("trace")
+    if not isinstance(trace, dict):
+        trace = {}
     columns = trace.get("columns")
     rows = trace.get("rows")
     if (
@@ -79,13 +101,23 @@ def _lesson(key, lesson, problems):
         _text(lesson.get("offline")) and _lines(lesson.get("tools"))
     ):
         yield f"{key} 缺少纸笔替代办法或工具入口"
-    for link in lesson.get("reading", []):
+    links = lesson.get("reading")
+    if not isinstance(links, list):
+        yield f"{key} 延伸阅读清单格式错误"
+        links = []
+    for link in links:
+        if not isinstance(link, dict):
+            yield f"{key} 延伸阅读格式错误"
+            continue
         url = link.get("url", "")
-        if not _text(link.get("title")) or (
-            url not in RULE_REFERENCES and not re.fullmatch(r"https://oi\.wiki/(?:[a-z0-9-]+/)+", url)
+        if (
+            not _text(link.get("title"))
+            or not _text(url)
+            or (url not in RULE_REFERENCES and url not in READING_URLS)
         ):
             yield f"{key} 延伸阅读未通过允许清单"
-    guided = problems.get(lesson.get("guided"))
+    source = lesson.get("guided")
+    guided = problems.get(source) if _text(source) else None
     if not guided or guided.get("independent") is not False or guided.get("lesson") != key:
         yield f"{key} 引导题缺失或绑定错误"
     variants = lesson.get("variants")
@@ -96,16 +128,26 @@ def _lesson(key, lesson, problems):
         item = problems.get(variant)
         if not item or item.get("independent") is not True or item.get("lesson") != key:
             yield f"{key} 独立变式 {variant} 缺失或绑定错误"
+        elif guided and item.get("kind") != guided.get("kind"):
+            yield f"{key} 独立变式 {variant} 与引导练习不对应"
         elif guided and item.get("statement") == guided.get("statement"):
             yield f"{key} 独立变式 {variant} 与引导题题面相同"
 
 
 def _problem(key, task, lessons):
-    lesson = lessons.get(task.get("lesson"))
+    yield from _check_markup(
+        key,
+        task,
+        ("statement", "input", "output", "constraints", "hints", "solution", "mistake", "review"),
+    )
+    source = task.get("lesson")
+    lesson = lessons.get(source) if _text(source) else None
     if (
         not lesson
-        or task.get("lesson") not in (task.get("skills") or [])
-        or key not in [lesson.get("guided"), *(lesson.get("variants") or [])]
+        or not _lines(task.get("skills"))
+        or source not in task["skills"]
+        or not _lines(lesson.get("variants"))
+        or key not in [lesson.get("guided"), *lesson["variants"]]
     ):
         yield f"{key} 未双向绑定所属课程"
     for field in ("statement", "mistake", "review"):
@@ -136,7 +178,13 @@ def _problem(key, task, lessons):
             yield f"{key} 的 {field} 数据不足"
             continue
         for case in cases:
-            if not all(_text(case.get(k)) for k in ("name", "input", "expected", "explanation")):
+            # A line of spaces is legal input in word-length. An intentionally
+            # empty expected stream is different from a missing reference.
+            if (
+                not isinstance(case, dict)
+                or not all(_text(case.get(k)) for k in ("name", "explanation"))
+                or not all(isinstance(case.get(k), str) for k in ("input", "expected"))
+            ):
                 yield f"{key} 的 {field} 缺少输入、预期或观察说明"
                 continue
             if case["name"] in seen or case["input"] in inputs:
@@ -176,8 +224,36 @@ def _external(items, lessons):
 def check(lessons, problems, external):
     """Return every actionable issue, rather than stopping at the first bad lesson."""
     errors = []
+    if (
+        not isinstance(lessons, dict)
+        or not isinstance(problems, dict)
+        or not isinstance(external, list)
+    ):
+        return ["课程、站内或外站索引类型错误"]
     if not lessons or not problems:
         errors.append("课程或题库为空")
+    for collection in (lessons, problems):
+        for key, row in collection.items():
+            if not _text(key) or not isinstance(row, dict):
+                errors.append(f"教材条目 {key} 不是有效记录")
+    if any(not isinstance(item, dict) or not _text(item.get("id")) for item in external):
+        errors.append("原题入口缺少有效的编号或元数据")
+    if errors:
+        return errors
+    for group, ids in REQUIRED.items():
+        for key in sorted(ids.difference(lessons)):
+            errors.append(f"{group} 缺少必修课 {key}")
+    for key in sorted(REQUIRED_EXTERNAL.difference(item.get("id") for item in external)):
+        errors.append(f"缺少指定的原题入口 {key}")
+    reading = {
+        entry["url"]
+        for lesson in lessons.values()
+        if isinstance(lesson.get("reading"), list)
+        for entry in lesson["reading"]
+        if isinstance(entry, dict) and _text(entry.get("url"))
+    }
+    for url in sorted((READING_URLS | RULE_REFERENCES).difference(reading)):
+        errors.append(f"缺少指定的延伸阅读 {url}")
     graph = {}
     for key, lesson in lessons.items():
         errors.extend(_metadata(key, lesson, lessons))
@@ -189,8 +265,14 @@ def check(lessons, problems, external):
         TopologicalSorter(graph).prepare()
     except CycleError as error:
         errors.append("先修关系有环 " + " → ".join(error.args[1]))
+    statements = {}
     for key, problem in problems.items():
         errors.extend(_metadata(key, problem, lessons))
         errors.extend(_problem(key, problem, lessons))
+        if _text(problem.get("statement")):
+            sentence = re.sub(r"\s+", "", problem["statement"])
+            if sentence in statements:
+                errors.append(f"{key} 与 {statements[sentence]} 题面重复")
+            statements[sentence] = key
     errors.extend(_external(external, lessons))
     return errors

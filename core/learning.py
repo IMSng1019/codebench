@@ -6,7 +6,7 @@ from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
 
-from curriculum import LESSONS, PROBLEMS
+from curriculum import LESSON_EXPOSURES, LESSONS, PROBLEM_EXPOSURES, PROBLEMS
 from tutor.services import cancel_all, review_memories
 
 from . import roadmap
@@ -111,7 +111,12 @@ def _reconcile(user, ref):
     valid = []
     for row in rows:
         day = _day(row.finished_at)
-        if row.help_level >= 2:
+        if (
+            row.help_level >= 2
+            or Evidence.objects.filter(
+                user=user, kind="exposure", ref=ref, created_at__lt=row.finished_at
+            ).exists()
+        ):
             assisted = True
         if row.verified_at and row.status == "independent":
             if not first and not assisted and due is None:
@@ -194,6 +199,8 @@ def lesson(request):
     study_allowed(user)
     ref = choice(data.get("ref"), LESSONS, "课程")
     obj = LESSONS[ref]
+    for key in LESSON_EXPOSURES.get(ref, []):
+        note_exposure(user, key, "lesson:" + ref)
     example = PROBLEMS[obj["guided"]]
     item = Evidence.objects.get_or_create(
         user=user, key="visit:" + ref, defaults={"kind": "visit", "ref": ref, "version": obj["version"]}
@@ -284,6 +291,8 @@ def quiz(request):
             row.save()
         if row.mode == "independent":
             return {"correct": correct, "explanation": "本次检测已记录，交卷后可查看解析。"}
+        for target in PROBLEM_EXPOSURES.get(ref, []):
+            note_exposure(user, target, "quiz:" + ref)
     return {"correct": correct, "explanation": question["explanation"], "answer": question["answer"]}
 
 
@@ -307,7 +316,35 @@ def help_content(request):
     if kind == "example" and problem["independent"]:
         raise Error("这道题是独立练习。")
     record_help(user, "problem", ref, 6, "solution")
+    for target in PROBLEM_EXPOSURES.get(ref, []):
+        note_exposure(user, target, "problem:" + ref)
     return {k: problem[k] for k in ("solution", "mistake", "review", "code", "quiz")}
+
+
+def note_exposure(user, ref, source):
+    Evidence.objects.get_or_create(
+        user=user,
+        key="exposure:" + ref,
+        defaults={
+            "kind": "exposure",
+            "ref": ref,
+            "detail": {"source": source},
+        },
+    )
+    if Attempt.objects.filter(user=user, problem_id=ref, finished_at=None).exists():
+        record_help(user, "problem", ref, 5, source)
+
+
+@api("POST")
+@transaction.atomic
+def context_help(request):
+    study_allowed(request.user)
+    ref = check_string(request.data.get("ref"), 240)
+    if not problem_exists(request.user, ref):
+        raise Error("未找到题目。", 404)
+    source = choice(request.data.get("source"), ("course", "stuck"))
+    record_help(request.user, "problem", ref, 2, source)
+    return {"ok": True}
 
 
 @api("GET")
@@ -571,7 +608,9 @@ def _learning_state(user, minutes=None, skip=()):
     rows = list(Attempt.objects.filter(user=user).order_by("finished_at", "id"))
     records = [_dict(r) for r in rows if r.finished_at]
     opened = [r for r in rows if not r.finished_at]
-    seen = {r.problem_id for r in rows}
+    seen = {r.problem_id for r in rows} | set(
+        Evidence.objects.filter(user=user, kind="exposure").values_list("ref", flat=True)
+    )
     facts = list(
         Evidence.objects.filter(user=user, kind__in=["lesson", "visit", "manual"]).values(
             "ref", "kind", "detail"

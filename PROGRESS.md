@@ -18,4 +18,11 @@ core 中加入原题规范化、题面原文和版本、私有图片、工作区
 
 42 课、101 练习时全量索引校验通过，原有 15 个扩展题关联缺口已解除。92 个程序通过 371 组教材验证。增加比赛隔离与个人资料、笔记、模板，收紧账号切换和 AI 上下文。python manage.py test core tutor curriculum runs runner.tests.test_units 共 137 项，134 通过、3 项隔离联调需另跑。待补课程和前端均在继续。
 
+## 04 · 课程和 Web 集成
+
+- [课程覆盖](docs/COURSE_COVERAGE.md) 已达 54 门、170 题、28 个原题索引，124 个 C++ 程序经隔离容器 1860 组检验。后续改教材须重跑。
+- 首轮构建及浏览器验证已接通全部六个入口。前缀和溢出→修复→独立变式→复盘、降温多程序对拍→缩减→回归→新旧重放各一次 Edge 完整通过。修正独立交卷时的过期导航、定时刷新重置对拍结果和旧版本通过标记。构建入口 JS 分包至 gzip 约 86 KB，Monaco 约 1 MB 延迟加载。
+- 常规回归命令 python manage.py test core tutor curriculum runs runner.tests.test_units 共 191 项，185 通过，6 项需隔离联调。npm test 10 项，npm audit 未报问题。另见 [节点实测](docs/RUNNER_TESTS.md)、[AI 教学](docs/AI_TEACHING.md)、[归档](docs/ARCHIVE.md)。模型上游由测试替身提供，绝未启用演示接口。
+- 接着验收网页选装语言、跨设备会话与冲突，补部署演练、文档、系统边界复核。启动真实节点测试需独立测试目录及 mTLS，未经配置的执行请求应当失败。
+
 下次接手从 git status、git log 和 [任务清单](DEVELOPMENT_PLAN.md) 核对当前进展。无用户 API Key，无正式部署信息。任何未列实测的功能均不得认定为已验收。

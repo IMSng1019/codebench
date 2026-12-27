@@ -3,7 +3,9 @@
 import argparse
 import json
 import os
+import queue
 import re
+import signal
 import ssl
 import threading
 import time
@@ -12,9 +14,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .execution import Execution
-from .manager import Manager, read_registry
+from .manager import Manager, read_registry, verify_image
+from .observation import ACTIONS, MAX_STOPS
 from .pki import private_ip
-from .protocol import MAX_PAYLOAD, Cancelled, Invalid, Unavailable, obj, require, validate_job
+from .protocol import (
+    MAX_PAYLOAD,
+    Cancelled,
+    Invalid,
+    Unavailable,
+    choice,
+    number,
+    obj,
+    require,
+    validate_job,
+)
 from .sandbox import BuildCache, Lifetime, Sandbox, inspect_engine, node_path, sweep_expired
 
 MAX_ACTIVE = 2
@@ -33,6 +46,8 @@ class Job:
     done: int = 0
     total: int = 0
     result: dict | None = None
+    pause: dict | None = None
+    actions: queue.Queue = field(default_factory=lambda: queue.Queue(maxsize=1))
     cancel: threading.Event = field(default_factory=threading.Event)
     lease: float = field(default_factory=time.monotonic)
 
@@ -43,12 +58,25 @@ class Scheduler:
         self.jobs = {}
         self.cache = BuildCache()
         self.probed = 0
+        self.verified = {}
 
     def status(self):
         if time.monotonic() - self.probed > 10:
             inspect_engine()
             self.probed = time.monotonic()
-        return {"active": {k: env for k, env in read_registry()["active"].items() if env["enabled"]}}
+        active = {}
+        for key, env in read_registry()["active"].items():
+            if not env["enabled"]:
+                continue
+            identity = env["image"], env.get("fingerprint")
+            if time.monotonic() - self.verified.get(identity, -100) > 12:
+                try:
+                    verify_image(env)
+                except Unavailable:
+                    continue
+                self.verified[identity] = time.monotonic()
+            active[key] = env
+        return {"active": active}
 
     def _run(self, item, plan, environments):
         def progress(state, done, total):
@@ -57,8 +85,23 @@ class Scheduler:
 
         lifetime = Lifetime(plan["budget"], item.cancel)
         sandbox = Sandbox(item.owner, environments, lifetime, self.cache)
+
+        def pause(frame, finished):
+            with self.lock:
+                item.pause = frame
+            try:
+                while not finished():
+                    try:
+                        return item.actions.get(timeout=0.08)
+                    except queue.Empty:
+                        lifetime.check()
+                return "finish"
+            finally:
+                with self.lock:
+                    item.pause = None
+
         try:
-            result = Execution(sandbox, plan, progress).execute()
+            result = Execution(sandbox, plan, progress, pause).execute()
             if len(encode(result)) > MAX_PAYLOAD:
                 raise Unavailable("汇总报告过大，请减少单次用例数")
             state = "finished"
@@ -77,9 +120,16 @@ class Scheduler:
         if path == "/status":
             obj(data, ())
             return self.status()
-        require(path in ("/start", "/poll", "/cancel", "/forget"), "未知任务操作")
+        require(path in ("/start", "/poll", "/cancel", "/forget", "/debug"), "未知任务操作")
         starting = path == "/start"
-        obj(data, ("id", "owner", "plan") if starting else ("id", "owner"))
+        obj(
+            data,
+            ("id", "owner", "plan")
+            if starting
+            else ("id", "owner", "action", "ticket")
+            if path == "/debug"
+            else ("id", "owner"),
+        )
         owner, task = data.get("owner"), data.get("id")
         require(isinstance(owner, str) and OWNER.fullmatch(owner), "任务归属无效")
         require(isinstance(task, str) and TASK.fullmatch(task), "任务编号无效")
@@ -89,6 +139,12 @@ class Scheduler:
             require(
                 all(t["language"] in environments for t in plan["programs"].values()),
                 "所需语言环境未启用",
+            )
+            needed = "observe" if plan["mode"] == "debugger" else plan["build"]
+            require(
+                needed
+                in environments[plan["programs"]["main"]["language"]].get("supports", ["release"]),
+                "此构建未通过隔离环境自检",
             )
         with self.lock:
             item = self.jobs.get(task)
@@ -101,6 +157,20 @@ class Scheduler:
                 item = self.jobs[task] = Job(owner)
                 threading.Thread(target=self._run, args=(item, plan, environments), daemon=True).start()
             require(item and item.owner == owner, "找不到当前用户的任务")
+            if path == "/debug":
+                ticket = number(data.get("ticket"), 1, MAX_STOPS, "断点编号")
+                action = choice(data.get("action"), ACTIONS, "调试操作")
+                require(
+                    item.state == "running"
+                    and not item.cancel.is_set()
+                    and item.pause
+                    and ticket == item.pause["ticket"]
+                    and item.actions.empty(),
+                    "断点已过期，请读取当前状态",
+                )
+                item.pause = None
+                item.actions.put_nowait(action)
+                return {"accepted": True}
             item.lease = time.monotonic()
             if path == "/forget":
                 require(item.result is not None, "任务尚未停止")
@@ -109,9 +179,16 @@ class Scheduler:
             if path == "/cancel" and item.result is None:
                 item.cancel.set()
                 item.state = "cancelling"
-            return {"state": item.state, "done": item.done, "total": item.total, "result": item.result}
+            return {
+                "state": item.state,
+                "done": item.done,
+                "total": item.total,
+                "result": item.result,
+                "pause": item.pause,
+            }
 
     def collect(self):
+        self.cache.expire()
         current = time.monotonic()
         with self.lock:
             for key, item in list(self.jobs.items()):
@@ -119,6 +196,15 @@ class Scheduler:
                     item.cancel.set()
                 if current - item.lease > 90 and item.result is not None:
                     del self.jobs[key]
+
+    def stop(self):
+        with self.lock:
+            remaining = [item for item in self.jobs.values() if item.result is None]
+            for item in remaining:
+                item.cancel.set()
+        end = time.monotonic() + 20
+        while time.monotonic() < end and any(item.result is None for item in remaining):
+            time.sleep(0.1)
 
 
 class Router(BaseHTTPRequestHandler):
@@ -247,7 +333,18 @@ def main(manager=False):
     with Server((host, port), tls, clients, service) as server:
         threading.Thread(target=maintain, daemon=True).start()
         print("CodeBench " + ("manager" if manager else "runner") + f" {host}:{port}", flush=True)
-        server.serve_forever()
+
+        def interrupt(*_):
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGTERM, interrupt)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if not manager:
+                service.stop()
 
 
 if __name__ == "__main__":

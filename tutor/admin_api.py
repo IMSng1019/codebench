@@ -10,7 +10,7 @@ from django.utils import timezone
 from core.http import Error, api, audit, check_int, choice
 from core.policy import guard_ai
 
-from . import consent, meter, network, teaching
+from . import consent, meter, network, patching, teaching
 from .checks import flag, ids, no_secret, text, uid
 from .generate import allowed
 from .models import Grant, Model, Usage
@@ -39,6 +39,33 @@ int main() {
     }
 }
 """
+
+
+def quality_checks(answer):
+    """Observable markers for a human reviewer, never a correctness verdict."""
+    sections = teaching.parts(answer)
+    sample = QUALITY[QUALITY.index("#include") :]
+    source = {"main.cpp": sample}
+    changes, rejected = patching.edits(answer, source)
+    fixed = sample.replace("s[r] - s[l-1]", "s[r] - s[l]")
+    exact = (
+        len(changes) == 1
+        and not rejected
+        and (patching.replace(source, changes, [1])["main.cpp"] == fixed)
+    )
+    compact = re.sub(r"\s+", "", answer).lower()
+    ranked = re.findall(r"\[题[:：]([^\]\n]{1,200})\]", sections[4] if len(sections) == 5 else "")
+    return [
+        {"label": "按顺序给出五个标题", "found": len(sections) == 5},
+        {"label": "提及时间 O(n+q) 与空间 O(n)", "found": "o(n+q)" in compact and "o(n)" in compact},
+        {"label": "引用区间 [4,5] 与单日 [3,3]", "found": "[4,5]" in compact and "[3,3]" in compact},
+        {"label": "一个可定位的改动，修复端点且不碰其他内容", "found": bool(exact)},
+        {"label": "说明手推或尚未运行", "found": "手推" in answer or "尚未运行" in answer},
+        {
+            "label": "推荐只使用给定 ID",
+            "found": bool(ranked) and set(ranked) <= {"segments", "library"},
+        },
+    ]
 
 
 def describe(model):
@@ -242,4 +269,5 @@ def probe(request):
         "estimated": settled.estimated,
         "answer": answer,
         "steps": len(teaching.parts(answer)) if purpose == "quality" else None,
+        "checks": quality_checks(answer) if purpose == "quality" else [],
     }

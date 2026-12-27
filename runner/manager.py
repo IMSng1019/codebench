@@ -15,7 +15,8 @@ import time
 import uuid
 from pathlib import Path
 
-from .protocol import LANGUAGES, MAX_BUDGET, Invalid, Unavailable, choice, program
+from .observation import observe
+from .protocol import LANGUAGES, MAX_BUDGET, BudgetExceeded, Invalid, Unavailable, choice, program
 from .sandbox import IMAGE_ID, Lifetime, Sandbox, docker, inspect_engine, node_path
 
 # Official Docker Library manifests, linux/amd64, verified 2026-12-28.
@@ -108,13 +109,19 @@ def _base(ref):
 def _archive(ref):
     recipe = f"""FROM {GCC} AS helper
 WORKDIR /tmp
-COPY task.cpp trace.cpp ./
+COPY task.cpp trace.cpp observe.cpp flush.cpp ./
 USER 65534:65534
 RUN ["/usr/local/bin/g++","-std=c++17","-O2","-Wall","-static","task.cpp","-o","/tmp/cbtask"]
 RUN ["/usr/local/bin/g++","-std=c++17","-O2","-c","trace.cpp","-o","/tmp/cbtrace.o"]
+RUN ["/usr/local/bin/g++","-std=c++17","-O2","-c","flush.cpp","-o","/tmp/cbflush.o"]
+RUN ["/usr/local/bin/g++","-std=c++17","-O2","-idirafter","/usr/lib/gcc/x86_64-linux-gnu/14/include","-c","observe.cpp","-o","/tmp/cbobserve.o"]
 FROM {ref}
 COPY --from=helper /tmp/cbtask /usr/local/bin/cbtask
 COPY --from=helper /tmp/cbtrace.o /usr/local/lib/cbtrace.o
+COPY --from=helper /tmp/cbflush.o /usr/local/lib/cbflush.o
+COPY --from=helper /tmp/cbobserve.o /usr/local/lib/cbobserve.o
+COPY observe.hpp /usr/local/lib/cbobserve.hpp
+COPY observe.py /usr/local/lib/cbobserve.py
 WORKDIR /work
 USER 65534:65534
 ENTRYPOINT ["/usr/local/bin/cbtask"]
@@ -123,7 +130,15 @@ CMD []
     ctx = io.BytesIO()
     root = Path(__file__).with_name("image")
     with tarfile.open(fileobj=ctx, mode="w") as tar:
-        for name in ("Dockerfile", "task.cpp", "trace.cpp"):
+        for name in (
+            "Dockerfile",
+            "task.cpp",
+            "trace.cpp",
+            "flush.cpp",
+            "observe.cpp",
+            "observe.hpp",
+            "observe.py",
+        ):
             data = (
                 recipe.encode()
                 if name == "Dockerfile"
@@ -158,7 +173,11 @@ def _build(language, base):
             data=archive,
         )
         info = _inspect(tag)
-    if not info or (info["Config"].get("Labels") or {}).get(IMAGE_LABEL) != fingerprint:
+    if (
+        not info
+        or (info["Config"].get("Labels") or {}).get(IMAGE_LABEL) != fingerprint
+        or info["RootFS"]["Layers"][: len(base["RootFS"]["Layers"])] != base["RootFS"]["Layers"]
+    ):
         raise Unavailable("隔离入口镜像核验失败")
     versions = dict(line.split("=", 1) for line in base["Config"].get("Env", []) if "=" in line)
     version = versions.get("PYTHON_VERSION" if language == "python3" else "GCC_VERSION")
@@ -176,6 +195,7 @@ def _build(language, base):
 
 
 def _smoke(language, env):
+    verify_image(env)
     source = SMOKE[language]
     entry = "main.py" if language == "python3" else "main.cpp"
     task = program(
@@ -192,6 +212,45 @@ def _smoke(language, env):
         or result["stdout"].strip() != {"cpp17": "17", "cpp20": "20", "python3": "3"}[language]
     ):
         raise Unavailable("工具链运行自检失败")
+    supports = ["release"]
+    # Optional diagnostics cannot cause a working release environment to be
+    # advertised as broken, or accidentally enable an untested capability.
+    for build in ("observe",) if language == "python3" else ("observe", "debug", "asan", "ubsan"):
+        try:
+            probe = Sandbox("diagnostic-smoke", {language: env}, Lifetime(50))
+            _, diagnostic = probe.compile(task, build, clean=True)
+            if diagnostic is None:
+                continue
+            if build == "observe":
+                inspected = observe(
+                    probe,
+                    diagnostic,
+                    {"breakpoints": [], "budget": 15, "cases": [{"name": "自检", "input": ""}]},
+                    None,
+                )
+                if inspected["verdict"] == "OBSERVED" and inspected["stops"]:
+                    supports.append(build)
+            else:
+                inspected = probe.run(diagnostic, "", 2000)
+                if inspected["verdict"] == "OK" and (build != "debug" or inspected.get("trace")):
+                    supports.append(build)
+        except (Unavailable, Invalid, BudgetExceeded):
+            continue
+    return supports
+
+
+def verify_image(env):
+    """Do not start an image unless its immutable ID and build identity agree."""
+    info = _inspect(env["image"])
+    if (
+        not info
+        or info["Id"] != env["image"]
+        or not env.get("fingerprint")
+        or (info["Config"].get("Labels") or {}).get(IMAGE_LABEL) != env["fingerprint"]
+        or info["Config"].get("Entrypoint") != ["/usr/local/bin/cbtask"]
+        or info["Config"].get("User") != "65534:65534"
+    ):
+        raise Unavailable("本地语言镜像不存在或核验失败，请重新安装")
 
 
 def _retire(registry, env):
@@ -276,7 +335,7 @@ class Manager:
                 progress("构建并核验隔离入口", 65)
                 env = _build(lang, base)
                 progress("编译与运行自检", 85)
-                _smoke(lang, env)
+                env["supports"] = _smoke(lang, env)
                 if current and current["image"] != env["image"]:
                     _retire(registry, previous.get(lang))
                     previous[lang] = current
@@ -288,7 +347,7 @@ class Manager:
             elif action == "enable":
                 progress("检查环境并运行最小程序", 40)
                 inspect_engine()
-                _smoke(lang, {**current, "enabled": True})
+                current["supports"] = _smoke(lang, {**current, "enabled": True})
                 current["enabled"] = True
             elif action == "uninstall":
                 _retire(registry, active.pop(lang))
@@ -299,7 +358,7 @@ class Manager:
                 progress("核验旧版并运行最小程序", 40)
                 inspect_engine()
                 restored = {**previous[lang], "enabled": True}
-                _smoke(lang, restored)
+                restored["supports"] = _smoke(lang, restored)
                 active[lang], previous[lang] = restored, current
             _save(registry)
             progress("已完成", 100)

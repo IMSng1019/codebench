@@ -6,6 +6,7 @@ import time
 
 from .comparison import difference, frame, groups
 from .interactive import adapter, converse
+from .observation import observe
 from .protocol import BudgetExceeded, require, validate_job
 from .reduction import Ranges, candidates, integer_list, parse_ranges
 
@@ -44,13 +45,14 @@ def _assert_valid(valid, message):
 
 
 class Execution:
-    def __init__(self, sandbox, body, progress=None):
+    def __init__(self, sandbox, body, progress=None, pause=None):
         self.sandbox = sandbox
         self.job = validate_job(body)
         self.mode = self.job["mode"]
         self.cases = self.job["cases"]
         self.rule = self.job["compare"]
         self.publish = progress or (lambda state, done, total: None)
+        self.pause = pause
         self.programs = {}
         self.done = 0
         self.total = self.job.get("rounds", len(self.cases))
@@ -91,6 +93,8 @@ class Execution:
                 if self.job.get("protocol") == "function" and role == "main":
                     source = adapter(source)
                 build = self.job["build"] if role == "main" else "release"
+                if self.mode == "debugger":
+                    build = "observe"
                 report, binary = self.sandbox.compile(source, build, clean=self.mode == "prepare")
                 self.reports.append({"role": role, **report})
                 if binary is None:
@@ -105,10 +109,17 @@ class Execution:
                 return self.shrink()
             if self.mode == "property":
                 return self.properties()
+            if self.mode == "debugger":
+                captured = observe(self.sandbox, self.programs["main"], self.job, self.pause)
+                self.results.append(captured)
+                self.tick()
+                return self.result(captured["verdict"], captured["message"])
             if self.mode == "interactive":
                 result = converse(
                     self.sandbox, self.programs["main"], self.programs["interactor"], self.job
                 )
+                if result["verdict"] == "BLOCKED" and self.job["build"] == "release":
+                    self.diagnose_flush(result)
                 self.results.append(result)
                 self.tick()
                 return self.result(result["verdict"], result["message"])
@@ -122,6 +133,24 @@ class Execution:
                 "TOOL_ERROR", exc.message, role=exc.role, tool=exc.capture, seed=self.seed
             )
 
+    def diagnose_flush(self, original):
+        """Run a separate unbuffered diagnostic. Never promote its verdict."""
+        if self.sandbox.lifetime.deadline - time.monotonic() < 8:
+            return
+        report, candidate = self.sandbox.compile(self.programs["main"].program, "flush")
+        self.reports.append({"role": "flush", **report})
+        if candidate is None:
+            return
+        repeated = converse(self.sandbox, candidate, self.programs["interactor"], self.job)
+        original["diagnostic"] = {"verdict": repeated["verdict"], "transcript": repeated["transcript"]}
+        if repeated["verdict"] in ("PASS", "WA") and len(repeated["transcript"]) > len(
+            original["transcript"]
+        ):
+            original.update(
+                verdict="UNFLUSHED",
+                message="原程序阻塞，单独关闭输出缓冲后可完整通信。请检查 flush 或 endl；原运行仍未通过。",
+            )
+
     def run(self, role, data):
         self.check()
         return self.sandbox.run(self.programs[role], data, self.job["timeMs"])
@@ -133,7 +162,7 @@ class Execution:
         return captured
 
     def compare(self, data, actual, expected):
-        if actual["verdict"] != "OK" or self.rule["mode"] != "checker":
+        if actual["verdict"] != "OK" or self.rule["mode"] != "checker" or expected is None:
             return case_result(actual, expected, self.rule)
         checker = self.tool("checker", frame(data, actual["stdout"], expected or ""), "检查器")
         verdict = checker["stdout"].strip()

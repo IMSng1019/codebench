@@ -144,7 +144,7 @@ def flags(name, image, compile_stage, timeout_ms):
     if not IMAGE_ID.fullmatch(image) or not re.fullmatch(r"cb-task-[a-f0-9]{32}", name):
         raise Unavailable("未核验的运行环境")
     memory = 1024 if compile_stage else 256
-    cpu = max(1, math.ceil(timeout_ms / 1000))
+    cpu = min(25 if compile_stage else 5, max(1, math.ceil(timeout_ms / 1000)))
     return [
         "run",
         "--rm",
@@ -155,7 +155,7 @@ def flags(name, image, compile_stage, timeout_ms):
         "--label",
         LABEL,
         "--label",
-        f"app.codebench.expires={int(time.time()) + 90}",
+        f"app.codebench.expires={int(time.time()) + max(90, math.ceil(timeout_ms / 1000) + 30)}",
         "--entrypoint=/usr/local/bin/cbtask",
         "--user=65534:65534",
         "--read-only",
@@ -310,7 +310,8 @@ class Capsule:
                     if len(output) > limit:
                         self.excess.set()
                         return
-                    if output is self.out and self.chunks is not None:
+                    stream_of_interest = self.err if self.stage == "observe" else self.out
+                    if output is stream_of_interest and self.chunks is not None:
                         try:
                             self.chunks.put_nowait(data)
                         except queue.Full:
@@ -447,26 +448,41 @@ def digest(program, build, image):
 
 
 class BuildCache:
-    def __init__(self, capacity=64 * MIB):
+    def __init__(self, capacity=64 * MIB, ttl=900):
         self.entries, self.bytes, self.limit = OrderedDict(), 0, capacity
+        self.ttl = ttl
         self.lock = threading.Lock()
 
     def get(self, owner, key):
         with self.lock:
-            entry = self.entries.get((owner, key))
-            if entry:
-                self.entries.move_to_end((owner, key))
-            return entry
+            entry = self.entries.pop((owner, key), None)
+            if entry is None:
+                return None
+            data, expiry = entry
+            if expiry <= time.monotonic():
+                self.bytes -= len(data)
+                return None
+            self.entries[(owner, key)] = data, time.monotonic() + self.ttl
+            return data
+
+    def expire(self):
+        with self.lock:
+            now = time.monotonic()
+            while self.entries:
+                _, expiry = next(iter(self.entries.values()))
+                if expiry > now:
+                    break
+                self.bytes -= len(self.entries.popitem(last=False)[1][0])
 
     def put(self, owner, key, data):
         if not data or len(data) > self.limit:
             return
         with self.lock:
-            previous = self.entries.pop((owner, key), b"")
+            previous, _ = self.entries.pop((owner, key), (b"", 0))
             self.bytes += len(data) - len(previous)
-            self.entries[(owner, key)] = data
+            self.entries[(owner, key)] = data, time.monotonic() + self.ttl
             while self.bytes > self.limit:
-                self.bytes -= len(self.entries.popitem(last=False)[1])
+                self.bytes -= len(self.entries.popitem(last=False)[1][0])
 
 
 class Sandbox:
@@ -478,7 +494,7 @@ class Sandbox:
 
     def compile(self, program, build="release", clean=False):
         program = validate_program(program)
-        choice(build, ("release", "debug", "asan", "ubsan"), "构建类型")
+        choice(build, ("release", "debug", "asan", "ubsan", "observe", "flush"), "构建类型")
         lang = program["language"]
         item = self.languages.get(lang)
         if not item or not item.get("enabled"):
@@ -517,7 +533,7 @@ class Sandbox:
         return Capsule(
             self.lifetime,
             executable.image,
-            "execute",
+            "flush" if executable.build == "flush" else "execute",
             executable.program,
             executable.build,
             executable.files,
