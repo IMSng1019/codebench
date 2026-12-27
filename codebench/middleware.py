@@ -1,0 +1,48 @@
+from datetime import timedelta
+
+from django.conf import settings
+from django.contrib.auth import logout
+from django.utils import timezone
+
+from core.models import Device
+
+
+class Headers:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if request.path.startswith("/api/") or request.path in ("/", "/index.html"):
+            response["Cache-Control"] = "private, no-store, max-age=0"
+        response["Content-Security-Policy"] = (
+            "default-src 'self'; base-uri 'none'; object-src 'none'; "
+            "script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; font-src 'self' data:; "
+            "connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; form-action 'self'"
+        )
+        response["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+        return response
+
+
+class DeviceGuard:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.user.is_authenticated:
+            key = request.session.session_key
+            now = timezone.now()
+            device = Device.objects.filter(user=request.user, session_key=key).first()
+            if not device:
+                logout(request)
+            elif device:
+                if (
+                    device.expires_at <= now
+                    or (now - device.last_active).total_seconds() > settings.SESSION_IDLE_SECONDS
+                ):
+                    device.delete()
+                    logout(request)
+                elif now - device.last_active > timedelta(seconds=45):
+                    Device.objects.filter(pk=device.pk).update(last_active=now)
+        return self.get_response(request)
