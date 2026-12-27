@@ -2,7 +2,7 @@
 
 给自己和受邀同学用的中文算法竞赛工作台。站内课程、题面、编辑器资源、学习记录和复盘都保存在站点。模型服务可选。只有配置好站长控制的隔离节点后，浏览器才能提交站内自测任务。
 
-[预构建包说明](deploy/OFFLINE.md) · [开发计划](DEVELOPMENT_PLAN.md) · [当前进度](PROGRESS.md) · [架构](ARCHITECTURE.md) · [上线手册](docs/DEPLOYMENT.md) · [课程覆盖](docs/COURSE_COVERAGE.md) · [验收证据](docs/ACCEPTANCE.md)
+[交付版本与验证](docs/RELEASE.md) · [预构建包说明](deploy/OFFLINE.md) · [开发计划](DEVELOPMENT_PLAN.md) · [当前进度](PROGRESS.md) · [架构](ARCHITECTURE.md) · [上线手册](docs/DEPLOYMENT.md) · [课程覆盖](docs/COURSE_COVERAGE.md) · [验收证据](docs/ACCEPTANCE.md)
 
 ![真实学习首页](docs/screenshots/today.png)
 
