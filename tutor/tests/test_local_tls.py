@@ -40,6 +40,16 @@ class Endpoint(BaseHTTPRequestHandler):
         self.end_headers()
         if data["model"] == "interrupted":
             self.wfile.write(sse(choice("前半段")).read())
+        elif data["model"] == "hold":
+            self.wfile.write(sse(choice("收到")).read())
+            self.connection.settimeout(4)
+            try:
+                if not self.connection.recv(1):
+                    self.server.peer_closed.set()
+            except TimeoutError:
+                return
+            except OSError:
+                self.server.peer_closed.set()
         elif self.path.endswith("/responses"):
             self.wfile.write(
                 json.dumps(
@@ -94,6 +104,7 @@ class LocalTLSTests(TestCase):
         server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Endpoint))
         server.socket = context.wrap_socket(server.socket, server_side=True)
         server.observed = []
+        server.peer_closed = threading.Event()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         stack.callback(thread.join, 2)
@@ -140,6 +151,30 @@ class LocalTLSTests(TestCase):
         self.assertEqual(next(call), "前半段")
         with self.assertRaisesRegex(Failure, "中断"):
             next(call)
+
+    def test_cancel_stalled_upstream(self):
+        self.server.peer_closed.clear()
+        options = model(base_url=self.base, key_ref="UNIT", name="hold", timeout=5)
+        events = ProviderCall(options, MESSAGES).events()
+        self.assertEqual(next(piece for piece in events if piece is not None), "收到")
+        events.close()
+        self.assertTrue(self.server.peer_closed.wait(timeout=2))
+
+    def test_deadline_includes_silent_stream(self):
+        self.server.peer_closed.clear()
+        options = model(base_url=self.base, key_ref="UNIT", name="hold", timeout=1)
+        with self.assertRaisesRegex(Failure, "超时"):
+            list(ProviderCall(options, MESSAGES).events())
+        self.assertTrue(self.server.peer_closed.wait(timeout=2))
+
+    def test_certificate_must_still_match_authorized_name(self):
+        before = len(self.server.observed)
+        alternate = self.base.replace("teaching.", "another.")
+        with patch.dict(os.environ, {"CB_AI_UNIT_BASE_URL": alternate}):
+            options = model(base_url=alternate, key_ref="UNIT", timeout=5)
+            with self.assertRaisesRegex(Failure, "证书"):
+                list(ProviderCall(options, MESSAGES).events())
+        self.assertEqual(len(self.server.observed), before)
 
     def test_does_not_follow_redirect(self):
         before = len(self.server.observed)

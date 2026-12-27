@@ -14,4 +14,8 @@ Django 初始迁移已在开发库执行。python manage.py test core.tests 通�
 
 core 中加入原题规范化、题面原文和版本、私有图片、工作区 CAS、多目标、教学副本和 ZIP、证据、路线、独立检测与成长。python manage.py test core tutor runs 发现 96 项，93 通过、3 项需单独启用隔离节点。课程全量校验仍因后续课程未挂接外站索引而失败，保留断链检查。隔离节点已在 Linux Docker 虚拟机单独实测，必要时复跑，勿把节点证书纳入仓库。前端与赛训、归档、部署仍在开发。真实模型未联调。
 
+## 03 · 课程索引和比赛
+
+42 课、101 练习时全量索引校验通过，原有 15 个扩展题关联缺口已解除。92 个程序通过 371 组教材验证。增加比赛隔离与个人资料、笔记、模板，收紧账号切换和 AI 上下文。python manage.py test core tutor curriculum runs runner.tests.test_units 共 137 项，134 通过、3 项隔离联调需另跑。待补课程和前端均在继续。
+
 下次接手从 git status、git log 和 [任务清单](DEVELOPMENT_PLAN.md) 核对当前进展。无用户 API Key，无正式部署信息。任何未列实测的功能均不得认定为已验收。

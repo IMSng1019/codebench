@@ -75,6 +75,9 @@ def api(*methods, staff=False, public=False):
                     raise Error("请求方法不支持。", 405, "method")
                 if not public and not request.user.is_authenticated:
                     raise Error("请登录后继续。", 401, "login")
+                actor = request.headers.get("X-CodeBench-Actor")
+                if not public and actor is not None and actor != str(request.user.pk):
+                    raise Error("当前账号已经切换，请重新加载。", 401, "switched")
                 if staff and (not request.user.is_active or not request.user.is_staff):
                     raise Error("此操作需要管理员权限。", 403, "forbidden")
                 request.data = _body(request)

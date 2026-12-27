@@ -5,6 +5,7 @@ from django.db import transaction
 
 from core.http import Error, api, check_int, choice
 from core.models import Notebook
+from core.personal import note_data
 from core.policy import apply_files, confirm_review, guard_ai, plan_problem, record_help
 
 from . import consent, memory, patching
@@ -114,16 +115,16 @@ def act(request, pk):
         if turn.snapshot_id:
             authorized_files(turn)
         category = choice(data.get("category"), ("note", "template"))
-        record = Notebook.objects.create(
-            user=user,
-            category=category,
-            title=text(data.get("title"), 140),
-            body=text(data.get("body"), 64000),
-            snapshot=turn.snapshot,
-            language=turn.snapshot.language if turn.snapshot else "cpp17",
-            lesson=thread.subject if thread.scope == "lesson" and len(thread.subject) <= 80 else "",
-            problem_id=thread.subject if thread.scope in ("problem", "review") else "",
-        )
+        values = note_data(user, {
+            "category": category,
+            "title": text(data.get("title"), 140),
+            "body": text(data.get("body"), 64000),
+            "snapshot": turn.snapshot_id,
+            "language": turn.snapshot.language if turn.snapshot else "cpp17",
+            "lesson": thread.subject if thread.scope == "lesson" else "",
+            "ref": thread.subject if thread.scope in ("problem", "review") else "",
+        })
+        record = Notebook.objects.create(user=user, **values)
         return {"id": record.pk}
     if turn.mode not in ("full", "debug"):
         raise Error("本轮仅提供教学建议。")

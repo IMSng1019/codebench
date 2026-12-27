@@ -302,6 +302,8 @@ def open_project(request):
         starter = PROBLEMS[ref]["code"]
         record_help(user, "problem", ref, 6, "example")
     question = statement_for(user, ref, blind=bool(contest or exam))
+    if contest and not contest.rules.get("external"):
+        question["url"] = ""
     ws = Workspace.objects.filter(
         user=user,
         problem_id=ref,

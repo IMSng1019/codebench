@@ -57,6 +57,7 @@ def describe(model):
 
 @api("GET", staff=True)
 def overview(request):
+    guard_ai(request.user, "map", "admin")
     now = timezone.now()
     grants = {row.user_id: row for row in Grant.objects.prefetch_related("allowed")}
     accounts = []

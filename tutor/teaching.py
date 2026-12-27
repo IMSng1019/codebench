@@ -112,6 +112,8 @@ _METHOD = re.compile(
 def check_mode(text, mode, hint):
     if mode not in SHIELDED:
         return
+    if len(text) > 4000 or (mode == "hint" and len(text) > (130, 220, 1600)[hint - 1]):
+        raise Failure("guarded")
     if mode == "hint" and hint == 3:
         if re.search(r"#\s*include|\b(?:int\s+main|import\s+sys|def\s+\w+)\s*\(?|std::", text):
             raise Failure("guarded")
@@ -119,8 +121,6 @@ def check_mode(text, mode, hint):
     if _CODE.search(text) or _FORMULA.search(text):
         raise Failure("guarded")
     if (mode == "meaning" or (mode == "hint" and hint == 1)) and _METHOD.search(text):
-        raise Failure("guarded")
-    if mode == "hint" and len(text) > (130 if hint == 1 else 220):
         raise Failure("guarded")
 
 
@@ -142,13 +142,19 @@ ACTION = re.compile(r"^```cb-(patch|file|case|review)[ \t]*\r?\n([\s\S]*?)\r?\n`
 def parts(text):
     """Parse supported headings conservatively. Never manufacture a missing step."""
     result = []
-    for match in HEADING.finditer(text):
+    offset, in_code = 0, False
+    for line in text.splitlines(keepends=True):
+        start = offset
+        offset += len(line)
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code or len(line) > 120 or not (match := HEADING.fullmatch(line.rstrip("\r\n"))):
+            continue
         index = match[1].translate(str.maketrans("一二三四五", "12345"))
         if int(index) != len(result) + 1 or not any(word in match[2] for word in STEP_LABELS[index]):
             continue
-        if text[: match.start()].count("```") % 2:
-            continue
-        result.append((match.start(), match.end()))
+        result.append((start, offset))
         if len(result) == 5:
             break
     if not result:
@@ -178,7 +184,7 @@ def help_level(text, mode, hint):
         return 2
     sections = parts(text)
     if (len(sections) > 2 and len(sections[2]) >= 4) or re.search(
-        r"\bint\s+main\s*\(|```(?:cpp|python|c\+\+)\b|完整(?:解法|实现)|正解(?:是|为)", text
+        r"\bint\s+main\s*\(|\bdef\s+(?:solve|main)\s*\(|完整(?:解法|实现)|正解(?:是|为)", text
     ):
         return 6
     if mode == "debug" or "cb-patch" in text or len(sections) >= 2:

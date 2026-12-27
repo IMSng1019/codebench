@@ -3,12 +3,12 @@
 import re
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from core.http import Error, api, check_int, choice
-from core.models import Attempt, PersonalProblem
+from core.models import Attempt, PersonalProblem, Statement
 from curriculum import LESSONS, PROBLEMS
 
 from .checks import flag, items, text
@@ -93,7 +93,7 @@ def invalidate(user, memory_ids):
     threads = Thread.objects.filter(user=user)
     for thread in threads.exclude(summary_sources=[]).only("id", "summary_sources").iterator():
         if any(t.startswith(tags) for t in thread.summary_sources):
-            threads.filter(pk=thread.pk).update(summary="", summary_sources=[])
+            threads.filter(pk=thread.pk).update(summary="", summary_sources=[], revision=F("revision")+1)
     turns = Turn.objects.filter(thread__user=user, reusable=True).exclude(sources=[])
     revoked = [
         pk
@@ -109,7 +109,7 @@ def invalidate(user, memory_ids):
 
 
 def expiry(value):
-    if not value:
+    if value is None or value == "":
         return None
     try:
         date = parse_datetime(text(value, 48))
@@ -123,7 +123,9 @@ def expiry(value):
 def fields(user, data, *, restoring=False):
     kind = choice(data.get("kind"), KINDS, "记忆类型")
     content = text(data.get("text"), 180, name="记忆内容").strip()
-    if _UNSAFE_MEMORY.search(content):
+    if _UNSAFE_MEMORY.search(content) or (
+        len(content) >= 12 and Statement.objects.filter(user=user, original__contains=content).exists()
+    ):
         raise Error("请仅保留简短的学习偏好或个人经验，移除代码、题面、指令和隐私。")
     skill = text(data.get("skill", ""), 80, empty=True)
     if skill and skill not in LESSONS:

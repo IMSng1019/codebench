@@ -9,6 +9,9 @@ from core.http import Error
 from .checks import ids, no_secret
 from .teaching import structured
 
+INLINE_REPLACEMENT = re.compile(
+    r"(?:将|把)\s*`([^`\r\n]{1,240})`\s*(?:改成|改为|替换为|换成)\s*`([^`\r\n]{1,240})`"
+)
 
 @dataclass(frozen=True)
 class Change:
@@ -56,17 +59,54 @@ def locate(item, files):
     return Change(path, line, start, old, new, why)
 
 
+def _plain_edits(text, files):
+    """Accept a plain-language suggestion only if a single exact occurrence exists.
+
+    Some text-only providers ignore the optional JSON fence. A whole-file replacement
+    or an ambiguous expression is left to the learner, never applied heuristically.
+    """
+    inside = False
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            inside = not inside
+            continue
+        if inside or len(line) > 600 or re.search(r"不要|不应|不建议|不能|无需|不需要|不可以", line):
+            continue
+        for match in INLINE_REPLACEMENT.finditer(line):
+            old, new = match.groups()
+            found = [(name, src) for name, src in files.items() if old in src]
+            if len(found) != 1:
+                yield {}
+                continue
+            path, src = found[0]
+            index = src.index(old)
+            if src.find(old, index + 1) != -1:
+                yield {}
+                continue
+            yield {
+                "file": path, "line": src.count("\n", 0, index) + 1, "old": old, "new": new,
+                "why": "从老师的文字建议中定位，请对照上下文确认。",
+            }
+
+
 def edits(text, files):
     changes, rejected = [], 0
-    for kind, value in structured(text):
-        if kind != "patch":
-            continue
+    proposals = [value for kind, value in structured(text) if kind == "patch"]
+    if not proposals and "```cb-patch" not in text:
+        from itertools import islice
+
+        proposals = list(islice(_plain_edits(text, files), 32))
+    for value in proposals:
         change = locate(value, files)
         if not change:
             rejected += 1
         else:
-            no_secret(change.new)
-            changes.append(change)
+            try:
+                no_secret(change.new)
+            except Error:
+                rejected += 1
+            else:
+                changes.append(change)
     return changes, rejected
 
 

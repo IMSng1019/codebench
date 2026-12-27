@@ -1,8 +1,13 @@
 from django.urls import path
 
-from . import auth, learning, problems, workspaces
+from . import auth, contests, learning, personal, problems, workspaces
 
 urlpatterns = [
+    path("preferences", personal.preferences),
+    path("notebook", personal.notebook),
+    path("contests", contests.listing),
+    path("contests/start", contests.start),
+    path("contests/<int:pk>", contests.session),
     path("activity", learning.activity),
     path("catalog", learning.catalog),
     path("dashboard", learning.dashboard),

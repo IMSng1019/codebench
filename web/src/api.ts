@@ -8,9 +8,14 @@ export function csrf(): string {
   return document.cookie.match(/(?:^|;\s*)(?:__Host-)?cbcsrf=([^;]+)/)?.[1] ?? ''
 }
 
+let actor: number | undefined
+export function setActor(id?: number) { actor = id }
+export function getActor() { return actor }
+
 export async function api<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   if (!path.startsWith('/') || path.includes('\\') || path.startsWith('//')) throw new Error('无效请求路径')
   const headers = new Headers(options.headers)
+  if (actor) headers.set('X-CodeBench-Actor', String(actor))
   if (options.method && options.method !== 'GET') {
     headers.set('X-CSRFToken', csrf())
     if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')

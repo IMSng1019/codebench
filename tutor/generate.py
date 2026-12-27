@@ -28,13 +28,16 @@ def sse(kind, **kwargs):
 def allowed(usage, user, session_key, scope, subject):
     """Re-check in-flight access in the database, including for other WSGI workers."""
     now = timezone.now()
-    live = (
-        Usage.objects.filter(pk=usage.pk, user=user, user__is_active=True)
-        .values_list("status", flat=True)
-        .first()
-    )
+    records = Usage.objects.filter(pk=usage.pk, user=user, user__is_active=True)
+    if usage.purpose == "teach":
+        records = records.filter(model__enabled=True, model__grant__user=user, model__grant__enabled=True)
+    else:
+        records = records.filter(user__is_staff=True)
+    live = records.values_list("status", flat=True).first()
     if live != "running":
         raise Failure(live if live in ("cancelled", "timeout") else "revoked")
+    if usage.deadline <= now:
+        raise Failure("timeout")
     if not Device.objects.filter(
         user=user,
         session_key=session_key,

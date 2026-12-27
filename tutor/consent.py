@@ -189,8 +189,11 @@ class Approved:
 
 def build(user, data):
     """Rebuilt within the admission transaction so stale approvals cannot be re-used."""
-    from core.policy import guard_ai, skill_summary
+    from core.policy import guard_ai, skill_summary, study_allowed
 
+    # Treat a contest or independent assessment as an account-wide barrier before
+    # validating any identifiers (including malformed or missing thread IDs).
+    study_allowed(user)
     thread = Thread.objects.get(user=user, pk=check_int(data.get("thread")))
     scope, subject = thread.scope, thread.subject
     guard_ai(user, scope, subject)
@@ -204,7 +207,7 @@ def build(user, data):
         text(data.get("question", ""), 6000, empty=True, name="问题").strip() or teaching.MODES[mode]
     )
     snapshot = snapshot_for(user, scope, subject, data.get("snapshotId"))
-    materials, labels, sources = [], [], []
+    materials, labels, sources, followups = [], [], [], []
 
     def attach(kind, label, body, *, tag=None):
         materials.append({"kind": kind, "label": label, "text": no_secret(body)})
@@ -228,6 +231,17 @@ def build(user, data):
         label = text(material.get("label"), 120)
         body = text(material.get("text"), 180000, name="材料")
         attach(kind, label, body)
+        if material.get("sourceTurn") is not None:
+            if kind != "selection":
+                raise Error("追问必须来自当前会话。")
+            followup = thread.turns.filter(pk=check_int(material["sourceTurn"]), reusable=True).first()
+            if not followup:
+                raise Error("追问来源已失效，请移除该引用。", 409, "stale")
+            labels[-1]["sourceTurn"] = followup.pk
+            # A quotation inherits the original dependencies, not a permanent new
+            # attachment grant of its own. Check them after the complete selection.
+            sources.pop()
+            followups.append(followup)
         if kind == "run" and material.get("runId") is not None:
             from runs.models import Run
 
@@ -255,7 +269,7 @@ def build(user, data):
             row = current[pk]
             attach("memory", f"{memory.KINDS[row.kind]} #{row.pk}", row.text, tag=memory.source(row))
     candidate_ids = []
-    if mode in ("full", "review") and flag(data, "useCandidates", True):
+    if mode not in teaching.SHIELDED and flag(data, "useCandidates", True):
         offered = published_candidates(user, scope, subject)
         if offered:
             candidate_ids = [r["id"] for r in offered]
@@ -272,6 +286,17 @@ def build(user, data):
         and set(thread.summary_sources).issubset(active)
     ):
         attach("summary", "我确认的会话摘要", thread.summary)
+    available_sources = set(sources)
+
+    def permitted(turn):
+        if mode in teaching.SHIELDED and turn.mode != mode:
+            return False
+        if mode == "hint" and turn.hint > hint:
+            return False
+        return set(turn.sources).issubset(available_sources)
+
+    if any(not permitted(row) for row in followups):
+        raise Error("这段追问仍引用已移除的材料。请去掉追问引用，或重新勾选原材料。", 409, "stale")
     # Keep the question separate from the untrusted material collection.
     system = {"role": "system", "content": teaching.prompt(mode, hint)}
     request = {"role": "user", "content": canonical({"本轮问题": question, "所选材料": materials})}
@@ -290,7 +315,7 @@ def build(user, data):
         recent = thread.turns.filter(reusable=True).exclude(answer="").order_by("-pk")
         count = recent.count()
         for row in recent[:12]:
-            if not set(row.sources).issubset(set(sources)):
+            if not permitted(row):
                 continue
             pair = [
                 {"role": "user", "content": row.question},
