@@ -166,6 +166,7 @@ export type Attempt = {
   created: string
   finished: string | null
   verifiedBy: string
+  reviewVersion: string
   method: string
   elapsed: number
   breaks: number
@@ -307,6 +308,7 @@ export type Contest = Race & {
     rows: { ref: string; solved: boolean; misses: number; minute: number | null; penalty: number }[]
   }
 }
+export type NoteDraft = Partial<Note> & Pick<Note, 'title' | 'body' | 'category'>
 export type Note = {
   id: number
   category: string

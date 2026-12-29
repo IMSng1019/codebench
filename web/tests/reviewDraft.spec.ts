@@ -1,0 +1,63 @@
+import { btn, expect, signIn, test } from './fixture'
+import type { Page } from '@playwright/test'
+
+const reflection = (page: Page) => page.getByPlaceholder(/留下一个边界/)
+test('复盘写到一半可以回看原稿，未保存的文字只留在本标签页', async ({ page, site, browser }) => {
+  await signIn(page, site)
+  await page.goto(site.base + '#/work/library')
+  await page.locator('.finish-action').click()
+  await reflection(page).fill('下次先查负数')
+  await page.getByLabel('最早的卡点').selectOption('overflow')
+  await btn(page, '关闭').click()
+  await page.locator('.finish-action').click()
+  await expect(reflection(page)).toHaveValue('下次先查负数')
+  await expect(page.getByLabel('最早的卡点')).toHaveValue('overflow')
+  await btn(page, '关闭').click()
+  await btn(page.locator('nav'), '复盘').click()
+  await expect(page.locator('.record-card')).toContainText('继续填写')
+  const remote = await browser.newPage()
+  try {
+    await signIn(remote, site)
+    await btn(remote, '复盘').click()
+    await btn(remote, '补充复盘').click()
+    await expect(reflection(remote)).toHaveValue('')
+  } finally {
+    await remote.context().close()
+  }
+  await btn(page, '继续填写').click()
+  await expect(reflection(page)).toHaveValue('下次先查负数')
+  await btn(page, '保存复盘').click()
+  await expect(page.locator('.record-card')).toContainText('下次先查负数')
+  await expect(btn(page, '纠正记录')).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.record-card')).toContainText('下次先查负数')
+})
+test('并发更正复盘需要核对，能保留另一端改过而本页没有动过的字段', async ({ page, site, browser }) => {
+  await signIn(page, site)
+  await page.goto(site.base + '#/work/library')
+  await page.locator('.finish-action').click()
+  await btn(page, '保存复盘').click()
+  await btn(page, '纠正记录').click()
+  await reflection(page).fill('本页留下的提醒')
+  const other = await browser.newPage()
+  try {
+    await signIn(other, site)
+    await btn(other, '复盘').click()
+    await btn(other, '纠正记录').click()
+    await reflection(other).fill('另一页的提醒')
+    await other.getByPlaceholder('哪一步保证了正确性？').fill('另一页写下的思路')
+    await btn(other, '保存更正').click()
+    await expect(other.locator('.record-card')).toContainText('另一页的提醒')
+    await btn(page, '保存更正').click()
+    await expect(page.locator('.review-conflict')).toContainText('另一页的提醒')
+    await expect(reflection(page)).toHaveValue('本页留下的提醒')
+    await btn(page, '合并本页改动').click()
+    await expect(page.getByPlaceholder('哪一步保证了正确性？')).toHaveValue('另一页写下的思路')
+    await btn(page, '保存更正').click()
+    await page.reload()
+    await expect(page.locator('.record-card')).toContainText('本页留下的提醒')
+    await expect(page.locator('.record-card')).toContainText('另一页写下的思路')
+  } finally {
+    await other.context().close()
+  }
+})

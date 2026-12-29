@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import { post } from './api'
 import { go, work } from './ui'
-import type { Activity, Catalog, Dashboard, Task, User } from './types'
+import type { Activity, Attempt, Catalog, Dashboard, NoteDraft, Task, User } from './types'
 import type { CourseView } from './learningPath'
 import type { BankView } from './practice'
 import { emptyBankView } from './practice'
@@ -19,6 +19,8 @@ export type SiteData = {
   courseView: { current: CourseView }
   bankView: { current: BankView | undefined }
   lessonSaves: Set<() => Promise<void>>
+  reviewDrafts: Map<number, { version: string; fields: Partial<Attempt> }>
+  noteDrafts: Map<string, NoteDraft>
   catalog: Catalog
   dashboard?: Dashboard
   activity: Activity

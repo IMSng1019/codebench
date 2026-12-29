@@ -47,6 +47,25 @@
   color: var(--muted);
   font-size: 13px;
 }
+.review-conflict,
+.draft-hint {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--accent);
+}
+.review-conflict {
+  background: var(--amber-bg);
+  color: var(--warn);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.review-conflict p {
+  white-space: pre-wrap;
+}
+.review-conflict small {
+  color: var(--text);
+}
 .finish-form details[open] summary {
   margin-bottom: 12px;
 }

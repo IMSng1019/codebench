@@ -1,5 +1,7 @@
 """Evidence, attempt lifetimes, review scheduling and auditable rewards."""
 
+import hashlib
+import json
 from collections import defaultdict
 from datetime import date, timedelta
 
@@ -116,6 +118,25 @@ def _dict(row):
     }
 
 
+def _review_version(row):
+    """Compare the last submitted journal, independent of the course edition and runner."""
+    fields = (
+        row.user_id,
+        row.pk,
+        row.status,
+        row.cause,
+        row.method,
+        row.reflection,
+        row.self_rating,
+        row.elapsed,
+        row.breaks,
+        row.external,
+        row.skill_ids,
+        row.dimensions,
+    )
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
+
+
 def detail(row):
     return {
         **_dict(row),
@@ -131,6 +152,7 @@ def detail(row):
         "revisited": row.revisited,
         "helpLog": row.help_log,
         "version": row.content_version,
+        "reviewVersion": _review_version(row),
     }
 
 
@@ -628,6 +650,10 @@ def finish(request):
     exam = active_check(user)
     if active_contest(user) or (exam and row != exam):
         raise Error("当前训练中无法更改其他记录。", 403)
+    if "baseReview" in data and check_string(
+        data["baseReview"], 64, name="复盘版本"
+    ) != _review_version(row):
+        raise Error("这次复盘在另一页改过了，请先核对两份记录。", 409, "changed_review")
     correction = data.get("correct") is True
     if row.finished_at and not correction:
         return detail(row)

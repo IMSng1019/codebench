@@ -10,7 +10,7 @@ import {
   Plus,
   RotateCcw,
 } from 'lucide-react'
-import { post } from './api'
+import { api, ApiError, post } from './api'
 import {
   Badge,
   Banner,
@@ -33,7 +33,7 @@ import {
 import { beginCheck, launch, lessonName, plan, resolveTitle, useSite } from './site'
 import { reviewMatches } from './practice'
 import { Teacher } from './tutor'
-import type { Attempt, Note, Problem, Dashboard } from './types'
+import type { Attempt, Note, NoteDraft, Problem, Dashboard } from './types'
 import { levels } from './tutor/types'
 import { runLanguages } from './runs'
 import './review.css'
@@ -49,7 +49,7 @@ const resultNames: Record<string, string> = {
   interrupted: '已中断',
   reported: '已记下',
 }
-const fallbackCauses = {
+const fallbackCauses: Record<string, string> = {
   reading: '读题偏差',
   idea: '思路',
   proof: '证明',
@@ -66,7 +66,7 @@ const fallbackCauses = {
   time: '机时分配',
   other: '还不确定',
 }
-const fallbackDims = {
+const fallbackDims: Record<string, string> = {
   method: '识别方法',
   explain: '解释依据',
   implement: '写出实现',
@@ -84,25 +84,54 @@ export function FinishForm({
   done: (record: Attempt) => void
   flush?: () => Promise<number>
 }) {
-  const { catalog, activity } = useSite()
-  const [row, edit] = useState(record),
+  const { catalog, activity, reviewDrafts } = useSite()
+  const draft = reviewDrafts.get(record.id)
+  const [base, setBase] = useState(record)
+  const [edits, setEdits] = useState<Partial<Attempt>>(draft?.fields ?? {})
+  const [conflict, compare] = useState<Attempt | undefined>(
+    draft && draft.version !== record.reviewVersion ? record : undefined,
+  )
+  const row = { ...base, ...edits }
+  const [touched, setTouched] = useState(!!draft),
     [busy, lock] = useState(false),
     [err, issue] = useState('')
-  const change = (data: Partial<Attempt>) => edit({ ...row, ...data })
+  const change = (data: Partial<Attempt>) => {
+    const next = { ...edits, ...data }
+    for (const key of Object.keys(next) as (keyof Attempt)[]) {
+      if (JSON.stringify(next[key]) === JSON.stringify(base[key])) delete next[key]
+    }
+    const dirty = Object.keys(next).length > 0
+    if (dirty) reviewDrafts.set(record.id, { version: draft?.version ?? base.reviewVersion, fields: next })
+    else reviewDrafts.delete(record.id)
+    setEdits(next)
+    setTouched(dirty)
+  }
+  function resolve(latest: Attempt, merge: boolean) {
+    if (merge) reviewDrafts.set(record.id, { version: latest.reviewVersion, fields: edits })
+    else {
+      reviewDrafts.delete(record.id)
+      setEdits({})
+      setTouched(false)
+    }
+    setBase(latest)
+    compare(undefined)
+    issue('')
+  }
   const causes = Object.keys(catalog.causes).length ? catalog.causes : fallbackCauses
   const dimensions = Object.keys(catalog.dimensions).length ? catalog.dimensions : fallbackDims
   const external = !!problem?.url || /^P\d+$|^\d+\/[A-Z]|^oj7:/.test(row.ref)
   const paper =
     problem?.kind === 'quiz' || row.verifiedBy.startsWith('quiz:') || row.groups.includes('理解检查')
   const submit = async (status = 'done') => {
-    if (busy) return
+    if (busy || conflict) return
     lock(true)
     issue('')
     try {
       if (flush) await flush()
       const saved = await post<Attempt>('/attempts/finish', {
         id: row.id,
-        correct: !!record.finished,
+        correct: !!base.finished,
+        baseReview: base.reviewVersion,
         status,
         cause: row.cause,
         method: row.method,
@@ -114,9 +143,16 @@ export function FinishForm({
         skills: activity.exam ? undefined : row.skills,
         dimensions: row.dimensions,
       })
+      reviewDrafts.delete(record.id)
       done(saved)
     } catch (e) {
-      issue(msg(e))
+      if (e instanceof ApiError && e.code === 'changed_review') {
+        try {
+          compare(await api<Attempt>('/attempts/' + record.id))
+        } catch (failure) {
+          issue(msg(failure))
+        }
+      } else issue(msg(e))
     } finally {
       lock(false)
     }
@@ -140,10 +176,19 @@ export function FinishForm({
         <Badge>{levels[row.help] || '没有使用提示'}</Badge>
         <small className="muted">{row.revisited ? '再次练习' : '首次练习'}</small>
       </div>
-      <p className="muted small">
-        {row.verified ? '趁还记得，给下次的自己留一句提醒。' : '没做完也可以记下卡住的地方。'}
-        {!paper && !row.verified && ' 样例和手记会单独保存，不算通过站内检测。'} 下面都可以选填。
-      </p>
+      {touched ? (
+        <div className="between wrap small draft-hint">
+          <span role="status">草稿暂存在这个标签页。刷新或退出前记得保存。</span>
+          <button className="text" disabled={busy} onClick={() => resolve(conflict ?? base, false)}>
+            放弃本页改动
+          </button>
+        </div>
+      ) : (
+        <p className="muted small">
+          {row.verified ? '趁还记得，给下次的自己留一句提醒。' : '没做完也可以记下卡住的地方。'}
+          {!paper && !row.verified && ' 样例和手记单独保存。'} 下面都可以选填。
+        </p>
+      )}
       {row.groups.length > 0 && !activity.exam && !paper && (
         <div className="small">没通过的用例组 · {row.groups.join('、')}</div>
       )}
@@ -271,19 +316,49 @@ export function FinishForm({
         </details>
       )}
       {err && <Banner>{err}</Banner>}
+      {conflict && (
+        <section role="alert" className="review-conflict stack tight">
+          <strong>另一页改过这次复盘，请先核对已同步的内容</strong>
+          <p>思路 · {conflict.method || '未填'}</p>
+          <p>提醒 · {conflict.reflection || '未填'}</p>
+          <p>
+            卡点 · {causes[conflict.cause] || '未填'}　用时 {Math.ceil(conflict.elapsed / 60)} 分钟　中断{' '}
+            {conflict.breaks} 次
+          </p>
+          <p>
+            自评 ·{' '}
+            {(
+              { independent: '我能自己做', hint: '有提示就能做', forgot: '想不起来了' } as Record<
+                string,
+                string
+              >
+            )[conflict.rating] || '还不确定'}
+            {conflict.external && ' · 原站 ' + conflict.external}
+          </p>
+          {!activity.exam && (
+            <p>知识点 · {conflict.skills.map((k) => lessonName(catalog, k)).join('、') || '未填'}</p>
+          )}
+          <p>独立完成的步骤 · {conflict.dimensions.map((k) => dimensions[k]).join('、') || '未填'}</p>
+          <small>合并会保留本页改过的字段，其他字段以已同步的内容为准。核对完再保存。</small>
+          <div className="row wrap">
+            <button onClick={() => resolve(conflict, true)}>合并本页改动</button>
+            <button onClick={() => resolve(conflict, false)}>采用已同步的复盘</button>
+          </div>
+        </section>
+      )}
       <div className="row wrap">
         {!row.verified && !row.finished && (
           <>
-            <button onClick={() => submit('paused')} disabled={busy}>
+            <button onClick={() => submit('paused')} disabled={busy || !!conflict}>
               时间到了，保留进度
             </button>
-            <button className="text" onClick={() => submit('skipped')} disabled={busy}>
+            <button className="text" onClick={() => submit('skipped')} disabled={busy || !!conflict}>
               跳过
             </button>
           </>
         )}
-        <button className="primary push" disabled={busy} onClick={() => submit()}>
-          {record.finished ? '保存更正' : activity.exam ? '交卷并复盘' : '保存复盘'}
+        <button className="primary push" disabled={busy || !!conflict} onClick={() => submit()}>
+          {base.finished ? '保存更正' : activity.exam ? '交卷并复盘' : '保存复盘'}
           <CheckCheck />
         </button>
       </div>
@@ -305,8 +380,13 @@ export function AttemptModal({
   flush: () => Promise<number>
 }) {
   const state = useData<Attempt>('/attempts/' + id)
+  const { reviewDrafts } = useSite()
+  const dismiss = () => {
+    if (reviewDrafts.has(id)) flash('草稿暂存在这个标签页，重新打开复盘就能接着写。', 'info')
+    close()
+  }
   return (
-    <Modal title={'练后复盘 · ' + problem.title} onClose={close} wide>
+    <Modal title={'练后复盘 · ' + problem.title} onClose={dismiss} wide>
       {state.data ? (
         <FinishForm record={state.data} problem={problem} done={done} flush={flush} />
       ) : (
@@ -368,7 +448,7 @@ export function SolutionView({ refId, paper = false }: { refId: string; paper?: 
 }
 
 function RecordCard({ row, d, name, paper }: { row: Attempt; d: Dashboard; name: string; paper: boolean }) {
-  const { catalog, reload } = useSite()
+  const { catalog, reload, reviewDrafts } = useSite()
   const [editing, edit] = useState(false),
     [teacher, ask] = useState(false)
   const next = d.tasks[0]
@@ -401,7 +481,13 @@ function RecordCard({ row, d, name, paper }: { row: Attempt; d: Dashboard; name:
         </button>
         <button className="ghost" onClick={() => edit(!editing)}>
           <Pencil />
-          {editing ? '收起' : row.finished ? '纠正记录' : '补充复盘'}
+          {editing
+            ? '收起'
+            : reviewDrafts.has(row.id)
+              ? '继续填写'
+              : row.finished
+                ? '纠正记录'
+                : '补充复盘'}
         </button>
       </div>
       {editing ? (
@@ -445,7 +531,9 @@ function RecordCard({ row, d, name, paper }: { row: Attempt; d: Dashboard; name:
             <div>
               <small>用时 / 中断</small>
               <strong>
-                {Math.ceil(row.elapsed / 60)} 分 / {row.breaks} 次
+                {row.finished
+                  ? Math.ceil(row.elapsed / 60) + ' 分 / ' + row.breaks + ' 次'
+                  : '练习还在进行'}
               </strong>
             </div>
           </div>
@@ -481,12 +569,12 @@ function RecordCard({ row, d, name, paper }: { row: Attempt; d: Dashboard; name:
             </div>
           )}
           {local && row.finished && <SolutionView key={row.id} refId={row.ref} paper={paper} />}
-          {fresh && (
+          {fresh && row.finished && (
             <button onClick={() => beginCheck(fresh).catch(fail)}>
               自己再试一道新题 <ArrowRight />
             </button>
           )}
-          {next && (
+          {next && !(next.kind === 'resume' && next.ref === row.ref) && (
             <div className="divide stack tight">
               <h3>下一步 · {next.title}</h3>
               <p className="muted">{next.reason}</p>
@@ -741,29 +829,49 @@ const category: Record<string, string> = {
   bookmark: '收藏',
   scratch: '思路草稿',
 }
-type Editing = Partial<Note> & Pick<Note, 'title' | 'body' | 'category'>
 export function Notes({ problem, snapshot }: { problem?: Problem; snapshot?: number }) {
-  const { catalog, user } = useSite()
+  const { catalog, user, noteDrafts } = useSite()
+  const key = problem?.id ?? ''
   const { data, error, refresh } = useData<{ items: Note[] }>(
     '/notebook' + (problem ? '?ref=' + encodeURIComponent(problem.id) : ''),
   )
-  const [active, edit] = useState<Editing>()
+  const [active, setActive] = useState<NoteDraft | undefined>(() => noteDrafts.get(key))
   const [q, type] = useState(''),
     [tab, filter] = useState('')
   const [err, issue] = useState('')
+  const [busy, lock] = useState(false)
+  const [stale, conflict] = useState(false)
+  function edit(next?: NoteDraft) {
+    if (next && active) noteDrafts.set(key, next)
+    if (!next) noteDrafts.delete(key)
+    setActive(next)
+    issue('')
+    if (!next) conflict(false)
+  }
   async function write(remove = false) {
-    if (!active) return
+    if (!active || busy) return
+    lock(true)
     try {
-      await post('/notebook', { ...active, delete: remove })
+      const item =
+        stale && !remove
+          ? { ...active, id: undefined, version: undefined, title: active.title.slice(0, 174) + ' · 副本' }
+          : active
+      await post('/notebook', { ...item, delete: remove })
       edit(undefined)
       refresh()
       flash(remove ? '已删除' : '已保存至个人手册')
     } catch (e) {
-      issue(msg(e))
+      if (e instanceof ApiError && (e.status === 409 || e.status === 404) && active.id) {
+        conflict(true)
+        refresh()
+        issue('原笔记已在其他页面修改或删除。可以另存一份，保留本页的内容。')
+      } else issue(msg(e))
+    } finally {
+      lock(false)
     }
   }
-  if (!data) return <Load error={error} />
-  const notes = data.items.filter(
+  if (!data && !active) return <Load error={error} retry={refresh} />
+  const notes = (data?.items || []).filter(
     (n) =>
       (!tab || n.category === tab) &&
       (n.title + n.body + n.ref + lessonName(catalog, n.lesson)).toLowerCase().includes(q.toLowerCase()),
@@ -783,6 +891,7 @@ export function Notes({ problem, snapshot }: { problem?: Problem; snapshot?: num
           ))}
         </select>
         <button
+          disabled={!!active}
           onClick={() =>
             edit({
               category: tab && tab !== 'bookmark' ? tab : 'note',
@@ -800,8 +909,11 @@ export function Notes({ problem, snapshot }: { problem?: Problem; snapshot?: num
         </button>
       </div>
       {active ? (
-        <div className="stack">
+        <div className="stack" inert={busy}>
           {err && <Banner>{err}</Banner>}
+          {noteDrafts.has(key) && (
+            <div className="draft-hint small">草稿暂存在这个标签页，保存后才能在其他设备看到。</div>
+          )}
           <label>
             标题
             <input value={active.title} onChange={(e) => edit({ ...active, title: e.target.value })} />
@@ -856,7 +968,7 @@ export function Notes({ problem, snapshot }: { problem?: Problem; snapshot?: num
               onChange={(e) => edit({ ...active, template: e.target.value ? +e.target.value : null })}
             >
               <option value="">无</option>
-              {data.items
+              {data?.items
                 .filter((t) => t.category === 'template' && t.id !== active.id)
                 .map((t) => (
                   <option key={t.id} value={t.id}>
@@ -873,11 +985,17 @@ export function Notes({ problem, snapshot }: { problem?: Problem; snapshot?: num
             onChange={(e) => edit({ ...active, body: e.target.value })}
           />
           <div className="row wrap">
-            <button className="primary" disabled={!active.title.trim()} onClick={() => write()}>
-              保存
+            <button className="primary" disabled={!active.title.trim() || busy} onClick={() => write()}>
+              {stale ? '另存为副本' : '保存'}
             </button>
-            <button onClick={() => edit(undefined)}>取消</button>
-            {active.id && (
+            <button
+              onClick={() => {
+                if (!noteDrafts.has(key) || confirm('放弃这次没有保存的修改吗？')) edit(undefined)
+              }}
+            >
+              取消
+            </button>
+            {active.id && !stale && (
               <button
                 className="negative push"
                 onClick={() => {
@@ -931,7 +1049,7 @@ export function Notes({ problem, snapshot }: { problem?: Problem; snapshot?: num
               {n.template && (
                 <button
                   className="link"
-                  onClick={() => type(data.items.find((t) => t.id === n.template)?.title || '')}
+                  onClick={() => type(data?.items.find((t) => t.id === n.template)?.title || '')}
                 >
                   关联模板
                 </button>

@@ -26,7 +26,7 @@ import {
 import { Auth } from './Auth'
 import { api, post, setActor } from './api'
 import { Brand, fail, flash, go, Load, msg, period, useData, work } from './ui'
-import { Site, blankCatalog, flushLessons } from './site'
+import { Site, blankCatalog, flushLessons, type SiteData } from './site'
 import type { Activity, Catalog, Dashboard, User } from './types'
 import type { CourseView } from './learningPath'
 import type { BankView } from './practice'
@@ -166,6 +166,17 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
   // Ephemeral navigation only, discarded with this account's Shell on sign-out.
   const courseView = useRef<CourseView>({ q: '', chapter: '', filter: 'all' })
   const bankView = useRef<BankView | undefined>(undefined)
+  const [reviewDrafts] = useState<SiteData['reviewDrafts']>(() => new Map())
+  const [noteDrafts] = useState<SiteData['noteDrafts']>(() => new Map())
+  useEffect(() => {
+    const leave = (event: BeforeUnloadEvent) => {
+      if (!reviewDrafts.size && !noteDrafts.size) return
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', leave)
+    return () => window.removeEventListener('beforeunload', leave)
+  }, [reviewDrafts, noteDrafts])
   const [lessonSaves] = useState(() => new Set<() => Promise<void>>())
   const [page, setPage] = useState(route)
   const [name, id, extra] = page
@@ -362,6 +373,12 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
             ? 'review'
             : name
   const changePage = (dest: string) => {
+    if (
+      dest === 'exit' &&
+      (reviewDrafts.size || noteDrafts.size) &&
+      !confirm('还有笔记或复盘暂存在这个标签页，退出会丢失未保存的内容。仍要退出吗？')
+    )
+      return
     const run = () => (dest === 'exit' ? logout() : go(dest))
     if (guard.current || lessonSaves.size)
       flushLessons(lessonSaves)
@@ -377,6 +394,8 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
     user,
     courseView,
     bankView,
+    reviewDrafts,
+    noteDrafts,
     lessonSaves,
     activity,
     dark,
