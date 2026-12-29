@@ -68,6 +68,25 @@ class Imports(TestCase):
         self.admin = Client()
         self.admin.force_login(User.objects.create_user("staff", is_staff=True))
 
+    def test_unlisted_problem_opens_a_private_draft_without_storing_a_statement(self):
+        url = "https://www.luogu.com.cn/problem/P1001"
+        row = send(self.client, "problems/create", rawId=url + "?discard=yes#here").json()
+        self.assertEqual(row["url"], url)
+        self.assertEqual(row["revision"], 0)
+        first = send(self.client, "workspaces/open", ref=row["id"]).json()
+        self.assertEqual(first["problem"]["url"], url)
+        self.assertEqual(first["problem"]["statement"], "")
+        self.assertEqual(first["snapshot"]["cases"], [])
+        self.assertFalse(first["verified"])
+        self.assertEqual(first["help"], 0)
+        self.assertEqual(self.admin.get("/api/problems").json()["private"], [])
+        self.assertEqual(send(self.admin, "workspaces/open", ref="P1001").status_code, 404)
+        send(self.client, "problems/create", rawId="p1001")
+        second = send(self.client, "workspaces/open", ref="P1001").json()
+        self.assertEqual(first["snapshot"]["workspace"], second["snapshot"]["workspace"])
+        self.assertEqual(PersonalProblem.objects.count(), 1)
+        self.assertFalse(Statement.objects.exists())
+
     def test_idempotent_identity_history_private_and_cas(self):
         send(self.client, "problems/create", rawId="CF 474B")
         send(self.client, "problems/create", rawId="codeforces.com/contest/474/problem/B")

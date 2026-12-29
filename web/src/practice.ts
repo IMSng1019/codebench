@@ -12,7 +12,7 @@ export type BankView = {
 }
 
 export const emptyBankView: BankView = {
-  source: 'local',
+  source: 'external',
   query: '',
   skill: '',
   platform: '',

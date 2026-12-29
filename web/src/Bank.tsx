@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowRight, ChevronRight, FilePlus2, ImagePlus, Plus, Trash2, Upload } from 'lucide-react'
+import { ArrowRight, ChevronRight, FilePlus2, ImagePlus, Link2, Plus, Trash2, Upload } from 'lucide-react'
 import { api, post } from './api'
+import { problemInput, problemUrl } from './original'
 import {
   Badge,
   Banner,
@@ -374,6 +375,57 @@ export function StatementEditor({
   )
 }
 
+async function openOriginal(value: string) {
+  const row = await post<ProblemMeta>('/problems/create', { rawId: problemInput(value) })
+  work(row.id)
+}
+
+function OriginalEntry() {
+  const [value, setValue] = useState('')
+  const [error, setError] = useState('')
+  const [opening, setOpening] = useState(false)
+  async function open(e: FormEvent) {
+    e.preventDefault()
+    if (opening) return
+    setOpening(true)
+    setError('')
+    try {
+      await openOriginal(value)
+    } catch (e) {
+      setError(msg(e))
+    } finally {
+      setOpening(false)
+    }
+  }
+  return (
+    <form className="card original-entry" onSubmit={open}>
+      <label htmlFor="oj-problem">
+        <Link2 />
+        从原站做题
+      </label>
+      <input
+        id="oj-problem"
+        aria-label="OJ 题号或链接"
+        placeholder="P8218、CF 474B 或原题链接"
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={2048}
+        required
+        value={value}
+        disabled={opening}
+        onChange={(e) => {
+          setValue(e.target.value)
+          setError('')
+        }}
+      />
+      <button className="primary" disabled={opening}>
+        进入工作台 <ArrowRight />
+      </button>
+      {error && <Banner>{error}</Banner>}
+    </form>
+  )
+}
+
 export function NewProblem({ close }: { close: () => void }) {
   const [tab, pick] = useState('link'),
     [rawId, type] = useState(''),
@@ -383,26 +435,42 @@ export function NewProblem({ close }: { close: () => void }) {
   const [info, show] = useState<ProblemMeta>(),
     [err, issue] = useState(''),
     [owner, setOwner] = useState('')
-  const inputs = tab === 'link' ? { rawId } : { domain, pid }
+  const request = useRef(0)
+  useEffect(
+    () => () => {
+      request.current++
+    },
+    [],
+  )
   const clear = () => {
+    request.current++
     show(undefined)
     issue('')
   }
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    const current = ++request.current
     try {
+      const inputs =
+        tab === 'link' ? { rawId: problemInput(rawId) } : tab === 'school' ? { domain, pid } : {}
       if (tab !== 'private' && !info) {
-        show(await post<ProblemMeta>('/problems/preview', inputs))
+        const preview = await post<ProblemMeta>('/problems/preview', inputs)
+        if (current === request.current) show(preview)
         return
       }
-      const result = await post<ProblemMeta>('/problems/create', { mode: tab, ...inputs, title })
+      const result = await post<ProblemMeta>('/problems/create', {
+        mode: tab,
+        ...inputs,
+        title: tab === 'link' ? undefined : title,
+      })
+      if (current !== request.current) return
       if (tab === 'private') setOwner(result.id)
       else {
         close()
         work(result.id)
       }
     } catch (e) {
-      issue(msg(e))
+      if (current === request.current) issue(msg(e))
     }
   }
   if (owner)
@@ -448,6 +516,9 @@ export function NewProblem({ close }: { close: () => void }) {
                 type(e.target.value)
               }}
               placeholder="P8218、CF 474B、oj7.cn/d/…/p/…"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={2048}
               autoFocus
               required
             />
@@ -492,16 +563,16 @@ export function NewProblem({ close }: { close: () => void }) {
         {info && (
           <div className="stack tight">
             <strong>
-              {platform[info.platform]} · {info.id} {info.title}
+              {platform[info.platform]} · {info.id} {info.title !== info.id && info.title}
             </strong>
-            <External url={info.url}>独立打开原题核对</External>
+            {problemUrl(info) && <External url={info.url}>独立打开原题核对</External>}
           </div>
         )}
         {err && <Banner>{err}</Banner>}
         <p className="muted small">
           {tab === 'private'
             ? '接下来可以粘贴你有权使用的题面，保存后只有你能看到。'
-            : '同一道题会打开你原来的草稿。这里只保存原题链接，题面和样例可以稍后自己导入。'}
+            : '同一道题会回到原来的草稿。进入工作台后可直接看原站网页，无需导入题面。'}
         </p>
         <button className="primary">
           {tab === 'private' ? '进入题面导入' : info ? '确认打开' : '核对题目'}
@@ -512,13 +583,13 @@ export function NewProblem({ close }: { close: () => void }) {
   )
 }
 
-const sources: Record<Source, string> = { local: '站内练习', external: '拓展原题', private: '个人题库' }
+const sources: Record<Source, string> = { external: '原站选题', private: '我的题目', local: '站内练习' }
 
 export function BankPage({ query }: { query?: string }) {
   const { catalog, dashboard, bankView } = useSite()
   const { data, error, refresh } = useData<Bank>('/problems')
   const [view, setView] = useState<BankView>(() =>
-    query ? { ...emptyBankView, skill: query } : (bankView.current ?? emptyBankView),
+    query ? { ...emptyBankView, skill: query, source: 'local' } : (bankView.current ?? emptyBankView),
   )
   const { source, query: q, skill, platform: filter, progress, kind, tags } = view
   const [show, toggle] = useState(false)
@@ -543,8 +614,16 @@ export function BankPage({ query }: { query?: string }) {
   const seen = new Set(dashboard.seen)
   const due = new Set(dashboard.reviews.filter((s) => s.ready).map((s) => s.ref))
   const status = (id: string) => practiceProgress(history.get(id), seen.has(id))
+  const own = new Map(data.private.map((p) => [p.id, p]))
+  const suggested = new Map(data.external.map((p) => [p.id, p]))
+  // Combine this account's links with the course suggestions for display only.
+  const originals = [
+    ...data.private.filter(problemUrl).map((p) => ({ ...suggested.get(p.id), ...p })),
+    ...data.external.filter((p) => !own.has(p.id)),
+  ]
+  const groups = { ...data, external: originals }
   const matching = (key: Source) =>
-    data[key].filter(
+    groups[key].filter(
       (t) =>
         (!skill || t.skills.includes(skill)) &&
         matchesProblem(t, q, (k) => lessonName(catalog, k)) &&
@@ -558,19 +637,20 @@ export function BankPage({ query }: { query?: string }) {
   const others = (Object.keys(sources) as Source[]).filter((k) => k !== source)
   return (
     <>
-      <Heading title="题库" sub="想热身可以先做几道推演题。准备写代码了，再选编程题。">
+      <Heading title="题库" sub="支持洛谷、Codeforces 和柒行 OJ。题目不在下方列表里也能做，无需导入题面。">
         <button onClick={() => newDraft().catch(fail)}>
           <FilePlus2 />
           空白草稿
         </button>
-        <button className="primary" onClick={() => toggle(true)}>
+        <button onClick={() => toggle(true)}>
           <Plus />
           添加题目
         </button>
       </Heading>
+      <OriginalEntry />
       <div className="card bank-card stack">
         <div className="bar-tabs">
-          {(['local', 'external', 'private'] as const).map((key) => (
+          {(Object.keys(sources) as Source[]).map((key) => (
             <button
               key={key}
               className={source === key ? 'active' : ''}
@@ -583,13 +663,17 @@ export function BankPage({ query }: { query?: string }) {
         </div>
         <div className="row wrap bank-filters">
           <div className="grow">
-            <Query placeholder="搜索题号、标题或知识点" value={q} onChange={(query) => update({ query })} />
+            <Query
+              placeholder="在列表中搜索题号、标题或知识点"
+              value={q}
+              onChange={(query) => update({ query })}
+            />
           </div>
           {source !== 'local' && (
             <select aria-label="平台" value={filter} onChange={(e) => update({ platform: e.target.value })}>
               <option value="">全部平台</option>
               {Object.entries(platform)
-                .filter(([k]) => k !== 'local')
+                .filter(([k]) => groups[source].some((item) => item.platform === k))
                 .map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
@@ -659,13 +743,12 @@ export function BankPage({ query }: { query?: string }) {
                 <th>题目</th>
                 <th>{source === 'local' ? '类型' : '平台'}</th>
                 <th>{source === 'local' ? '预计时间' : '原站难度'}</th>
-                <th>进度</th>
+                <th>{source === 'local' ? '进度' : '题面'}</th>
                 <th>开始练习</th>
               </tr>
             </thead>
             <tbody>
               {items.map((t) => {
-                const own = data.private.find((p) => p.id === t.id)
                 const practice = status(t.id)
                 return (
                   <tr key={t.id} onClickCapture={() => remember(t.id)}>
@@ -675,7 +758,7 @@ export function BankPage({ query }: { query?: string }) {
                         className="text"
                         onClick={() => detail(t)}
                       >
-                        {source !== 'local' && t.url && <span className="mono">{t.id}</span>}{' '}
+                        {t.url && t.title !== t.id && <span className="mono">{t.id}</span>}{' '}
                         <strong>{t.title}</strong>
                       </button>
                       {tags && (
@@ -703,11 +786,12 @@ export function BankPage({ query }: { query?: string }) {
                           {due.has(t.id) && <Badge tone="warn">到期复习</Badge>}
                         </span>
                       ) : (
-                        <Badge>{own?.status || '仅有链接'}</Badge>
+                        <Badge>{t.revision ? '已载入' : t.url ? '原站查看' : t.status}</Badge>
                       )}
                     </td>
                     <td>
                       <div className="row tight">
+                        {problemUrl(t) && <External url={t.url}>原题</External>}
                         {source === 'local' && due.has(t.id) && (
                           <button className="small" onClick={() => beginCheck(t.id).catch(fail)}>
                             无提示重做
@@ -732,10 +816,16 @@ export function BankPage({ query }: { query?: string }) {
         </div>
         {!items.length && (
           <Empty>
-            {source === 'private' && !changed
-              ? '还没有收藏或导入的题目。'
-              : '换个关键词，或减少几个筛选条件试试。'}
-            {source === 'private' && <button onClick={() => toggle(true)}>添加题目</button>}
+            {q.trim() ? (
+              <>
+                如果输入的是原站题号或链接，可以直接打开。
+                <button onClick={() => openOriginal(q).catch(fail)}>用此题号或链接练习</button>
+              </>
+            ) : source === 'private' && !changed ? (
+              <>打开过的原题、空白草稿和私有题目会出现在这里。</>
+            ) : (
+              '换个关键词，或减少几个筛选条件试试。'
+            )}
           </Empty>
         )}
       </div>
@@ -772,7 +862,7 @@ export function BankPage({ query }: { query?: string }) {
               ))}
             </details>
             <div className="row wrap">
-              {open.url && <External url={open.url}>打开原题</External>}
+              {problemUrl(open) && <External url={open.url}>打开原题</External>}
               <button className="primary" onClick={() => work(open.id)}>
                 前往工作台
               </button>

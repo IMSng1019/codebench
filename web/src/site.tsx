@@ -34,7 +34,7 @@ export function useSite() {
   return useContext(Site)!
 }
 export function openPaperPractice(bankView: SiteData['bankView']) {
-  bankView.current = { ...emptyBankView, kind: 'quiz' }
+  bankView.current = { ...emptyBankView, source: 'local', kind: 'quiz' }
   go('bank')
 }
 export async function flushLessons(saves: SiteData['lessonSaves']) {

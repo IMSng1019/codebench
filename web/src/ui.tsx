@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { AlertCircle, ArrowUpRight, Check, Copy, LoaderCircle, Search, X } from 'lucide-react'
 const RichText = lazy(() => import('./RichText'))
 import { api } from './api'
+import { problemIdentity } from './original'
 
 export function go(page: string, id?: string | number, extra?: string) {
   const url =
@@ -205,7 +206,7 @@ const sources = new Set([
 ])
 export function safeLink(value: string): boolean {
   try {
-    if (sources.has(value)) return true
+    if (sources.has(value) || problemIdentity(value)) return true
     const url = new URL(value)
     if (
       url.protocol !== 'https:' ||
@@ -216,19 +217,29 @@ export function safeLink(value: string): boolean {
       url.hash
     )
       return false
-    if (url.hostname === 'codeforces.com')
-      return /^\/problemset\/problem\/\d+\/[A-Z][A-Z\d]*$/.test(url.pathname)
-    if (url.hostname === 'www.luogu.com.cn') return /^\/problem\/P\d+$/.test(url.pathname)
-    if (url.hostname === 'www.oj7.cn') return /^\/(?:d\/[\w.%-]+\/)?p\/[\w.%-]+$/.test(url.pathname)
     return url.hostname === 'oi.wiki' && /^\/[a-z0-9-]+\/[a-z0-9/-]*$/.test(url.pathname)
   } catch {
     return false
   }
 }
-export function External({ url, children }: { url: string; children: ReactNode }) {
+export function External({
+  url,
+  children,
+  primary = false,
+}: {
+  url: string
+  children: ReactNode
+  primary?: boolean
+}) {
   if (!safeLink(url)) return null
   return (
-    <a href={url} target="_blank" className="button" rel="noopener noreferrer" referrerPolicy="no-referrer">
+    <a
+      href={url}
+      target="_blank"
+      className={primary ? 'button primary' : 'button'}
+      rel="noopener noreferrer"
+      referrerPolicy="no-referrer"
+    >
       {children}
       <ArrowUpRight />
     </a>

@@ -426,7 +426,7 @@ export function Today() {
                 <Layers3 />
               </span>
               <span className="grow">
-                从题号开始<small>输入题号、粘贴链接或导入题面</small>
+                从题号开始<small>输入题号或链接，直接看原题</small>
               </span>
               <ChevronRight />
             </button>

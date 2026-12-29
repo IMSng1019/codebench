@@ -2,6 +2,11 @@ import { btn, expect, signIn, shot, test } from './fixture'
 import type { Page } from '@playwright/test'
 const row = (page: Page, name: string) => page.locator('.bank-table tbody tr').filter({ hasText: name })
 const practice = (page: Page) => page.locator('.statement .question')
+const local = (page: Page) =>
+  page
+    .locator('.bank-card .bar-tabs')
+    .getByRole('button', { name: /站内练习/ })
+    .click()
 const fits = async (page: Page) => {
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
@@ -12,6 +17,7 @@ test('跨题库检索原题、按类型进度选题、区分只看过解法的�
   await page.goto(site.base + '#/lesson/icpc-4')
   await expect(page.locator('.lesson-body h1')).toContainText('降温')
   await btn(page, '题库').click()
+  await local(page)
   await expect(row(page, '观测站的降温次数')).toContainText('看过讲解')
   await page.getByLabel('练习进度').selectOption('fresh')
   await expect(row(page, '观测站的降温次数')).toHaveCount(0)
@@ -19,7 +25,7 @@ test('跨题库检索原题、按类型进度选题、区分只看过解法的�
   await expect(page.locator('.bank-table tbody tr')).toHaveCount(46)
   await btn(page, '清除筛选').click()
   await page.getByRole('searchbox').fill('CF 474B')
-  await page.getByRole('button', { name: /去拓展原题看 1 道/ }).click()
+  await page.getByRole('button', { name: /去原站选题看 1 道/ }).click()
   await expect(row(page, 'Worms')).toHaveCount(1)
   await row(page, 'Worms').locator('button').first().click()
   await expect(page.locator('dialog a')).toHaveAttribute(
@@ -28,10 +34,7 @@ test('跨题库检索原题、按类型进度选题、区分只看过解法的�
   )
   await btn(page, '关闭').click()
   await btn(page, '清除筛选').click()
-  await page
-    .locator('.bank-card .bar-tabs')
-    .getByRole('button', { name: /站内练习/ })
-    .click()
+  await local(page)
   await page.getByRole('searchbox').fill('观测站')
   await expect(row(page, '观测站')).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
@@ -45,6 +48,7 @@ test('跨题库检索原题、按类型进度选题、区分只看过解法的�
 test('推演题先做选择，答完可以重看理由，按需打开代码区，复盘能回到新题', async ({ page, site }) => {
   await signIn(page, site)
   await btn(page, '题库').click()
+  await local(page)
   await page.getByLabel('题目类型').selectOption('quiz')
   await page.getByRole('searchbox').fill('换电')
   await btn(row(page, '重读一次换电记录'), '练习').click()
@@ -84,6 +88,7 @@ test('推演题先做选择，答完可以重看理由，按需打开代码区�
   await btn(page, '题库').click()
   // A full reload discards the in-memory search, while actual grades come from this account.
   await expect(page.getByRole('searchbox')).toHaveValue('')
+  await local(page)
   await expect(row(page, '换电')).toContainText('提示后完成')
   await page.getByLabel('练习进度').selectOption('assisted')
   await expect(page.locator('.bank-table tbody tr')).toHaveCount(1)
@@ -93,6 +98,7 @@ test('独立推演只有一次作答，刷新仍封存答案，交卷才看解�
   await signIn(page, site)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(site.base + '#/bank')
+  await local(page)
   await page.getByRole('searchbox').fill('两扇门')
   await btn(row(page, '两扇门'), '独立检测').click()
   await expect(page.locator('.restricted')).toContainText('独立检测')
