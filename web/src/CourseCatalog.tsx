@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Bookmark, BookOpen, CheckCheck, ChevronRight, Clock3, Trophy } from 'lucide-react'
-import { Badge, Empty, go, Heading, Modal, Query, study } from './ui'
+import { Badge, Empty, go, Heading, Load, Modal, Query, study, useData } from './ui'
 import { useSite } from './site'
 import { MarkButton, progressLabel, useCourseMarks } from './CourseMarks'
 import { filterLessons, type CourseFilter, type CourseView } from './learningPath'
-import type { Skill } from './types'
+import type { Note, Skill } from './types'
 
 function BatchMark({
   items,
@@ -78,12 +78,15 @@ export function Courses({ query }: { query?: string }) {
   const done = (id: string) => d.skills[id].lessonDone
   const lessons = catalog.lessons
   const chapters = [...new Set(lessons.map((l) => l.chapter))]
-  const visible = filterLessons(lessons, view, done, d.problemNames)
+  const bookmarks = useData<{ items: Note[] }>('/notebook?category=bookmark')
+  const saved = new Set(bookmarks.data?.items.filter((n) => !n.ref).map((n) => n.lesson))
+  const visible = filterLessons(lessons, view, done, d.problemNames, saved)
   const completed = lessons.filter((l) => done(l.id)).length
   const filters: [CourseFilter, string][] = [
     ['all', '全部'],
     ['unfinished', '未完成'],
     ['done', '已完成'],
+    ['bookmarks', '已收藏'],
   ]
 
   useLayoutEffect(() => {
@@ -91,7 +94,7 @@ export function Courses({ query }: { query?: string }) {
       anchor.current.scrollIntoView({ block: 'center' })
       anchor.current.focus({ preventScroll: true })
     }
-  }, [])
+  }, [filter === 'bookmarks' && !!bookmarks.data])
   function update(fields: Partial<CourseView>) {
     const next = { ...view, anchor: undefined, ...fields }
     courseView.current = next
@@ -130,6 +133,19 @@ export function Courses({ query }: { query?: string }) {
         </div>
       </div>
       <div className="catalog-layout">
+        <select
+          className="chapter-select"
+          value={chapter}
+          onChange={(e) => update({ chapter: e.target.value })}
+          aria-label="选择章节"
+        >
+          <option value="">全部章节</option>
+          {chapters.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
         <aside className="card chapter-list" aria-label="按章节查看">
           {['', ...chapters].map((c) => {
             const group = lessons.filter((l) => !c || l.chapter === c)
@@ -162,22 +178,35 @@ export function Courses({ query }: { query?: string }) {
                 </button>
               ))}
             </div>
-            <small className="muted" role="status">
-              {visible.length} 节 · {q || chapter ? '当前筛选' : '已会的课可以直接标记'}
-            </small>
+            <div className="row tight">
+              <small className="muted" role="status">
+                {visible.length} 节{!q && !chapter && filter === 'all' ? ' · 已会的课可以直接标记' : ''}
+              </small>
+              {!!visible.length && (q || chapter || filter !== 'all') && (
+                <button className="link" onClick={() => update({ chapter: '', filter: 'all', q: '' })}>
+                  清除筛选
+                </button>
+              )}
+            </div>
           </div>
           {actions.notice}
-          {!visible.length && (
-            <section className="card">
-              <Empty>
-                {q
-                  ? '没有找到匹配的课程，试试简短一点的关键词。'
-                  : filter === 'done'
-                    ? '这里还没有已完成的课。可以手动标记，也可以在课内通过小测。'
-                    : '这里的课都学完了，可以换个章节或做题巩固。'}
-                <button onClick={() => update({ chapter: '', q: '', filter: 'all' })}>清除筛选</button>
-              </Empty>
-            </section>
+          {filter === 'bookmarks' && !bookmarks.data ? (
+            <Load error={bookmarks.error} retry={bookmarks.refresh} />
+          ) : (
+            !visible.length && (
+              <section className="card">
+                <Empty>
+                  {q
+                    ? '没有找到匹配的课程，试试简短一点的关键词。'
+                    : filter === 'bookmarks'
+                      ? '这里还没有收藏。读课时点一下书签，就能在这里找到它。'
+                      : filter === 'done'
+                        ? '这里还没有已完成的课。可以手动标记，也可以在课内通过小测。'
+                        : '这里的课都学完了，可以换个章节或做题巩固。'}
+                  <button onClick={() => update({ chapter: '', q: '', filter: 'all' })}>清除筛选</button>
+                </Empty>
+              </section>
+            )
           )}
           {chapters.map((c) => {
             const group = visible.filter((l) => l.chapter === c)
@@ -219,7 +248,7 @@ export function Courses({ query }: { query?: string }) {
                               </Badge>
                             )}
                           </span>
-                          <small className="muted">{l.scope}</small>
+                          <small className="muted">{l.intro}</small>
                         </span>
                         <span className="row tight muted small">
                           <Clock3 />

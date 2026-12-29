@@ -17,6 +17,20 @@ class CatalogTest(unittest.TestCase):
         for collection in (LESSONS, PROBLEMS, EXTERNAL):
             self.assertEqual(collection, json.loads(json.dumps(collection)))
 
+    def test_lessons_offer_distinct_questions_for_choosing_and_recalling(self):
+        for field in ("intro", "recall"):
+            prompts = [lesson.get(field, "") for lesson in LESSONS.values()]
+            self.assertEqual(len(set(prompts)), len(LESSONS))
+            self.assertTrue(all(10 <= len(p) <= 80 and p.endswith("？") for p in prompts))
+            broken = deepcopy(LESSONS)
+            broken["prefix"][field] = ""
+            self.assertTrue(any("prefix" in e and field in e for e in validate(lessons=broken)))
+        for key, lesson in LESSONS.items():
+            with self.subTest(lesson=key):
+                self.assertGreaterEqual(lesson["version"], 2)
+                self.assertNotEqual(lesson["intro"], lesson["recall"])
+                self.assertNotIn(lesson["quiz"]["options"][lesson["quiz"]["answer"]], lesson["intro"])
+
     def test_prefix_walkthrough(self):
         lesson = LESSONS["prefix"]
         self.assertIn("[2, 4]", lesson["prediction"])

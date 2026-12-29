@@ -27,6 +27,12 @@
 .map-search .pop {
   max-height: 330px;
   overflow: auto;
+  width: max(100%, 220px);
+  max-width: calc(100vw - 54px);
+}
+.map-search .pop button {
+  white-space: normal;
+  text-align: left;
 }
 .map-search .query {
   width: 209px;
@@ -181,6 +187,7 @@
 }
 .skill-inspect.card {
   padding: 20px;
+  scroll-margin-top: calc(var(--bar) + 12px);
 }
 .skill-inspect .evidence-list {
   font-size: 13px;
@@ -293,7 +300,7 @@
 @media (max-width: 925px) {
   .map-layout,
   .growth-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .map-top,
   .map-bottom {
@@ -305,12 +312,48 @@
   .map-search .query {
     width: 100%;
   }
+  .map-search {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
   .map-surface {
     min-height: 380px;
   }
   .level-card {
     padding: 20px;
     gap: 16px;
+  }
+}
+@media (max-width: 680px) {
+  .map-route {
+    padding: 15px;
+    background: var(--surface);
+    border-radius: 0 0 var(--radius) var(--radius);
+  }
+  .map-route .map-node {
+    position: static;
+    width: 100%;
+    height: auto;
+    min-height: 64px;
+    padding: 12px;
+  }
+  .map-route .map-node strong {
+    font-size: 15px;
+  }
+  .map-route button.small {
+    min-height: 35px;
+    white-space: normal;
+    text-align: left;
+  }
+  .map-route button.small svg {
+    color: var(--accent);
+    width: 15px;
+  }
+  .map-route + .map-bottom {
+    display: none;
+  }
+  .map-card:has(.map-route) + .skill-inspect > .row.tight.wrap {
+    display: none;
   }
 }
 @media (max-width: 520px) {

@@ -1,6 +1,6 @@
 import type { Skill } from './types'
 
-export type CourseFilter = 'all' | 'done' | 'unfinished'
+export type CourseFilter = 'all' | 'done' | 'unfinished' | 'bookmarks'
 export type CourseView = { q: string; chapter: string; filter: CourseFilter; anchor?: string }
 
 export function filterLessons(
@@ -8,14 +8,18 @@ export function filterLessons(
   { q, chapter, filter }: CourseView,
   done: (id: string) => boolean,
   titles: Record<string, string>,
+  bookmarks?: ReadonlySet<string>,
 ) {
   const words = q.trim().toLowerCase().split(/\s+/)
   return lessons.filter((item) => {
     if (chapter && item.chapter !== chapter) return false
-    if (filter !== 'all' && done(item.id) !== (filter === 'done')) return false
+    if (filter === 'bookmarks' && !bookmarks?.has(item.id)) return false
+    if ((filter === 'done' || filter === 'unfinished') && done(item.id) !== (filter === 'done'))
+      return false
     const exercises = [item.guided, ...item.variants]
     const text = [
       item.title,
+      item.intro,
       item.scope,
       item.id,
       ...item.keywords,

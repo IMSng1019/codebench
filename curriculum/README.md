@@ -10,7 +10,7 @@ LESSONS 与 PROBLEMS 分别是 `dict[str, Lesson]`、`dict[str, Problem]`。EXTE
 
 | 对象 | 字段 |
 |---|---|
-| Lesson | id, title, chapter, version: int, minutes: int, skills: string[], prerequisites: string[], source, scope, keywords: string[], prediction, predictionAnswer, steps: string[], proof, complexity, pitfall, trace: Trace, quiz: Quiz, guided, variants: string[], tools: string[], offline, reading: Link[] |
+| Lesson | id, title, chapter, version: int, minutes: int, skills: string[], prerequisites: string[], source, scope, intro, recall, keywords: string[], prediction, predictionAnswer, steps: string[], proof, complexity, pitfall, trace: Trace, quiz: Quiz, guided, variants: string[], tools: string[], offline, reading: Link[] |
 | Trace | columns: string[], rows: string[][] |
 | Quiz | question, options: string[], answer: int, explanation |
 | Link | title, url |
@@ -34,6 +34,8 @@ LESSONS 与 PROBLEMS 分别是 `dict[str, Lesson]`、`dict[str, Problem]`。EXTE
 
 
 ## 新增或修订练习
+
+- 第 2 版课程在 [questions.py](questions.py) 维护每节课的两个短问题。intro 用具体场景说明为什么学这节课，会进入目录搜索。recall 留给课内读者用自己的话回答，可以自愿保存到个人手册。都不能直接给出独立练习的解法。课程、练习的版本各自维护。
 
 - 每节现有课有一题引导练习、至少两题独立变式。新增情境可在对应单元定义，也可以在 `transfer_*.py` 里按主课 ID 补充。后者由 `with_transfers` 合并，不改动原有 ID。
 - `practice_goals.py` 写每道题专属的适用场景和迁移差异。学习模式下老师可以解释推荐理由。独立检测不下发这个字段。

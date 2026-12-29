@@ -101,6 +101,11 @@ export function Today() {
   const lesson =
     task?.kind === 'lesson' && !task.focus ? catalog.lessons.find((l) => l.id === task.ref) : undefined
   const pinned = d.plan.some((p) => p.ref === task?.ref && p.pinned)
+  const checklistItem =
+    lesson ??
+    (task?.kind === 'problem' && !d.plan.some((p) => p.ref === task.ref)
+      ? catalog.lessons.find((l) => l.guided === task.ref && d.skills[l.id].checked)
+      : undefined)
   const duration = (minutes: number) =>
     preferences({ minutes })
       .then(() => {
@@ -192,13 +197,13 @@ export function Today() {
                       <Shuffle />
                       换一项
                     </button>
-                    {lesson && !d.skills[lesson.id].lessonDone && (
+                    {checklistItem && !d.skills[checklistItem.id].marked && (
                       <button
                         className="next-alt"
-                        title="标记这节课已完成，不改变练习成绩"
+                        title={'将「' + checklistItem.title + '」标为已完成，不改变练习成绩'}
                         disabled={actions.pending}
                         onClick={async () => {
-                          if (await actions.mark([lesson.id], true)) setSkip([])
+                          if (await actions.mark([checklistItem.id], true)) setSkip([])
                         }}
                       >
                         <Check />

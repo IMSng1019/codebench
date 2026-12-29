@@ -54,7 +54,10 @@ export async function signIn(page: Page, site: Site, name = 'lin', secret = site
 export async function shot(page: Page, name: string, fullPage = false) {
   if (process.env.CB_CAPTURE !== '1') return
   const transient = page.locator('.flash button')
-  if (await transient.isVisible()) await transient.click().catch(() => {})
+  if (await transient.isVisible()) {
+    if (await page.locator('dialog[open]').count()) await expect(transient).toBeHidden()
+    else await transient.click({ timeout: 1500 }).catch(() => {})
+  }
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path: '../docs/screenshots/' + name + '.png', fullPage, animations: 'disabled' })
 }

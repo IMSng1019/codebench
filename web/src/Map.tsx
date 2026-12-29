@@ -103,6 +103,13 @@ function Graph({
     [items, selected, compact],
   )
   const [zoom, scale] = useState(1)
+  const [narrow, resize] = useState(() => matchMedia('(max-width:680px)').matches)
+  useEffect(() => {
+    const media = matchMedia('(max-width:680px)')
+    const update = () => resize(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
   const viewport = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
   function center() {
@@ -118,7 +125,7 @@ function Graph({
     center()
     window.addEventListener('resize', center)
     return () => window.removeEventListener('resize', center)
-  }, [selected, compact, zoom, width, height])
+  }, [selected, compact, zoom, width, height, narrow])
   function start(e: PointerEvent<HTMLDivElement>) {
     if ((e.target as HTMLElement).closest('button,[role=button]')) return
     drag.current = {
@@ -133,6 +140,48 @@ function Graph({
     const state = drag.current
     if (!state) return
     e.currentTarget.scrollTo(state.left + state.x - e.clientX, state.top + state.y - e.clientY)
+  }
+  if (narrow && compact) {
+    const current = items.find((n) => n.id === selected)!
+    const state = dashboard!.skills[selected]
+    const parents = items.filter((n) => current.prerequisites.includes(n.id))
+    const onward = items.filter((n) => n !== current && !parents.includes(n))
+    const group = (title: string, entries: Skill[]) =>
+      entries.length > 0 && (
+        <div className="stack tight">
+          <small className="muted">{title}</small>
+          <div className="row wrap tight">
+            {entries.map((l) => (
+              <button key={l.id} className="small" onClick={() => choose(l.id)}>
+                {dashboard!.skills[l.id].lessonDone && <CheckCircle2 />}
+                {l.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      )
+    return (
+      <div className="map-route stack">
+        {group('需要时回顾', parents)}
+        <button
+          className="map-node chosen"
+          aria-current="step"
+          onClick={() => document.getElementById('skill-detail')?.scrollIntoView({ block: 'start' })}
+        >
+          <span className="node-check">
+            <StatusDot status={state.lessonDone ? '已掌握' : state.status} />
+          </span>
+          <span className="grow">
+            <strong>{current.title}</strong>
+            <small>
+              {state.due ? '该复习了' : state.lessonDone ? '课程已完成' : state.status} · 查看学习记录
+            </small>
+          </span>
+          <ChevronRight />
+        </button>
+        {group('接着学', onward)}
+      </div>
+    )
   }
   return (
     <div className="map-surface">
@@ -291,7 +340,7 @@ function InspectSkill({ item, choose }: { item: Skill; choose: (k: string) => vo
     reload()
   }
   return (
-    <aside className="card skill-inspect stack">
+    <aside id="skill-detail" className="card skill-inspect stack">
       <div className="between">
         <Badge tone={statusTone(state.status)}>
           {state.marked && !state.manual && ['未学', '学习中'].includes(state.status)
@@ -313,7 +362,7 @@ function InspectSkill({ item, choose }: { item: Skill; choose: (k: string) => vo
       </div>
       <div>
         <h2>{item.title}</h2>
-        <p className="muted">{item.scope}</p>
+        <p className="muted">{item.intro}</p>
       </div>
       <div className="row tight wrap">
         {item.prerequisites.map((id) => (
@@ -406,6 +455,7 @@ export function SkillMap({ initial }: { initial?: string }) {
   const results = lessons.filter((n) =>
     [
       n.title,
+      n.intro,
       n.chapter,
       n.id,
       n.guided,
@@ -442,12 +492,14 @@ export function SkillMap({ initial }: { initial?: string }) {
       <Heading
         title="学习地图"
         sub={
-          catalog.goals[user.goal] +
-          ' · ' +
-          d.goalIds.filter((k) => d.skills[k].lessonDone).length +
-          ' / ' +
-          d.goalIds.length +
-          ' 节课已完成'
+          !d.goalIds.length
+            ? catalog.goals[user.goal] + ' · 课程准备中'
+            : catalog.goals[user.goal] +
+              ' · ' +
+              d.goalIds.filter((k) => d.skills[k].lessonDone).length +
+              ' / ' +
+              d.goalIds.length +
+              ' 节课已完成'
         }
       >
         <button onClick={() => ask(true)}>

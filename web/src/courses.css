@@ -27,6 +27,9 @@
   position: sticky;
   top: calc(var(--bar) + 18px);
 }
+.chapter-select {
+  display: none;
+}
 .chapter-list button {
   display: flex;
   justify-content: space-between;
@@ -252,6 +255,22 @@
   margin: 0 0 11px;
   letter-spacing: -0.8px;
 }
+.takeaway,
+.note-confirm {
+  background: var(--tint);
+  padding: 16px 20px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.lesson-note .markdown {
+  overflow-wrap: anywhere;
+}
+.lesson-notes {
+  line-height: 1.75;
+}
+.lesson-body > .row:first-child button {
+  min-height: 32px;
+}
 .lesson-body h2 {
   margin-top: 10px;
   font-size: 21px;
@@ -367,9 +386,11 @@
     gap: 12px;
   }
   .chapter-list.card {
-    position: static;
-    flex-direction: row;
-    overflow: auto;
+    display: none;
+  }
+  .chapter-select {
+    display: block;
+    width: 100%;
   }
   .chapter-list small {
     display: none;
@@ -453,11 +474,27 @@
   .course-open > svg {
     display: none;
   }
+  .lesson-body > .lesson-meta {
+    justify-content: space-between;
+    gap: 7px;
+  }
+  .lesson-meta .row.actions {
+    gap: 18px;
+  }
+  .lesson-meta > .row {
+    flex-wrap: wrap;
+  }
   .read-bar button {
     min-width: 36px;
   }
 }
 @media (max-width: 390px) {
+  .course-tools .segments button {
+    padding: 6px 9px;
+  }
+  .lesson-body > .row:first-child {
+    gap: 6px 12px;
+  }
   .read-bar button {
     padding: 5px;
   }

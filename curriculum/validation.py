@@ -76,7 +76,16 @@ def _lesson(key, lesson, problems):
         lesson,
         ("prediction", "predictionAnswer", "steps", "proof", "complexity", "pitfall", "offline"),
     )
-    for field in ("chapter", "prediction", "predictionAnswer", "proof", "complexity", "pitfall"):
+    for field in (
+        "chapter",
+        "intro",
+        "recall",
+        "prediction",
+        "predictionAnswer",
+        "proof",
+        "complexity",
+        "pitfall",
+    ):
         if not _text(lesson.get(field)):
             yield f"{key} 缺少 {field}"
     if lesson.get("skills") != [key]:

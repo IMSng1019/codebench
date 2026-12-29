@@ -39,6 +39,7 @@ export type Skill = {
   prerequisites: string[]
   source: string
   scope: string
+  intro: string
   keywords: string[]
   guided: string
   variants: string[]
@@ -63,6 +64,7 @@ export type LessonDraft = {
   section?: LessonSection
 }
 export type Lesson = Skill & {
+  recall: string
   prediction: string
   predictionAnswer: string
   steps: string[]

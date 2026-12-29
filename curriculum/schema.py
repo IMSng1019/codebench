@@ -7,6 +7,7 @@ student work, imported statements, settings or any other request input.
 from textwrap import dedent, indent
 
 from .practice_goals import PRACTICE_GOALS
+from .questions import QUESTIONS
 
 READING = "读题与建模"
 CPP = "GNU++17 与实现"
@@ -130,8 +131,9 @@ def unit(
     offline: str = "",
     reading: list[dict] | None = None,
     source: str = ORIGINAL,
-    version: int = 1,
+    version: int = 2,
 ) -> tuple[dict, list[dict]]:
+    intro, recall = QUESTIONS[key]
     lesson = {
         "id": key,
         "title": title,
@@ -140,6 +142,8 @@ def unit(
         "minutes": minutes,
         "skills": [key],
         "prerequisites": requires,
+        "intro": intro,
+        "recall": recall,
         "source": source,
         "scope": scope,
         "keywords": keywords,

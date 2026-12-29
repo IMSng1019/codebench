@@ -252,6 +252,7 @@ def catalog(request):
         "prerequisites",
         "source",
         "scope",
+        "intro",
         "keywords",
         "guided",
         "variants",

@@ -559,7 +559,7 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
         if prev and not missing:
             why = f"你已经学过「{LESSONS[prev[0]]['title']}」，这节课可以接着用。"
         else:
-            why = lesson["prediction"]
+            why = lesson["intro"]
         if state["status"] == "学习中":
             latest = profile.last_kind == "lesson" and profile.last_ref == key
             priority = 11 if latest else 16

@@ -50,6 +50,29 @@ class CourseProgress(TestCase):
         send(self.client, "lesson", ref="binary", remember=False)
         self.assertEqual(self.state()["skills"]["binary"]["status"], "学习中")
 
+    def test_public_intro_and_private_recall_note_are_separate_from_grading(self):
+        lessons = self.client.get("/api/catalog").json()["lessons"]
+        item = next(lesson for lesson in lessons if lesson["id"] == "prefix")
+        self.assertIn("图书馆", item["intro"])
+        self.assertNotIn("recall", item)
+        full = send(self.client, "lesson", ref="prefix").json()
+        self.assertIn("第 1 天", full["recall"])
+        note = send(
+            self.client,
+            "notebook",
+            category="note",
+            lesson="prefix",
+            title="前缀和",
+            body="只在我的手册保存",
+        ).json()
+        self.assertEqual(note["lesson"], "prefix")
+        self.assertEqual(
+            self.other.get("/api/notebook?lesson=prefix&category=note").json()["items"], []
+        )
+        self.assertNotIn("只在我的手册保存", str(self.state()))
+        self.assertFalse(self.state()["skills"]["prefix"]["lessonDone"])
+        self.assertFalse(Reward.objects.exists())
+
     def test_reason_mentions_the_actual_example_and_respects_short_sessions(self):
         for minutes, example in [(15, "50000"), (45, "借"), (60, "重复"), (90, "装车")]:
             task = self.client.get("/api/dashboard", {"minutes": minutes}).json()["tasks"][0]

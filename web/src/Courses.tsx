@@ -11,6 +11,7 @@ import {
   CodeXml,
   Lightbulb,
   List,
+  NotebookPen,
   Play,
   RefreshCcw,
   RotateCcw,
@@ -36,6 +37,7 @@ import {
 } from './ui'
 import { beginCheck, flushLessons, lessonName, useSite } from './site'
 import { LessonShortcuts, useLessonDraft } from './LessonDraft'
+import { LessonNotes } from './LessonNotes'
 import { CourseSummary, MarkButton, useCourseMarks } from './CourseMarks'
 import { adjacentLessons, filterLessons } from './learningPath'
 import { Teacher } from './tutor'
@@ -45,7 +47,7 @@ import './courses.css'
 
 function BookmarkButton({ id }: { id: string }) {
   const data = useData<{ items: Note[] }>('/notebook?category=bookmark')
-  const saved = data.data?.items.find((n) => n.lesson === id)
+  const saved = data.data?.items.find((n) => n.lesson === id && !n.ref)
   async function toggle() {
     await post(
       '/notebook',
@@ -441,6 +443,7 @@ export function LessonBody({
 }) {
   const { catalog } = useSite()
   const [reveal, show] = useState(false)
+  const [quote, note] = useState<string>()
   const { draft, change, status, warning } = useLessonDraft(item)
   const [selected, setSelected] = useState('')
   const [ask, question] = useState(false)
@@ -459,20 +462,28 @@ export function LessonBody({
       ref={root}
       onMouseUp={() => setSelected(window.getSelection()?.toString().trim().slice(0, 3000) || '')}
     >
-      <div className="row wrap">
-        <Badge tone="ok">{item.chapter}</Badge>
-        <small className="muted row tight">
-          <Clock3 />
-          {item.minutes} 分钟
-        </small>
-        <button className="link push" onClick={() => question(true)}>
-          <Bot />
-          {selected ? '问选中段落' : '问 AI 老师'}
-        </button>
+      <div className="row wrap lesson-meta">
+        <div className="row">
+          <Badge tone="ok">{item.chapter}</Badge>
+          <small className="muted row tight">
+            <Clock3 />
+            {item.minutes} 分钟
+          </small>
+        </div>
+        <div className="row actions push">
+          <button className="link" onClick={() => note(selected)}>
+            <NotebookPen />
+            {selected ? '记下选段' : '课程笔记'}
+          </button>
+          <button className="link" onClick={() => question(true)}>
+            <Bot />
+            {selected ? '问选中段落' : '问 AI 老师'}
+          </button>
+        </div>
       </div>
       <header>
         <h1>{item.title}</h1>
-        <p className="muted">{item.scope}</p>
+        <p>{item.intro}</p>
         <LessonShortcuts item={item} jump={jump} />
       </header>
       {item.prerequisites.length > 0 && (
@@ -536,6 +547,7 @@ export function LessonBody({
       </h2>
       <Markdown text={item.proof} />
       <h3>代价与适用条件</h3>
+      <p>{item.scope}</p>
       <Markdown text={item.complexity} />
       <div className="pitfall stack tight">
         <strong>容易出错的地方</strong>
@@ -582,6 +594,16 @@ export function LessonBody({
           item.id,
         ) && <button onClick={() => go('work', 'lab', 'multi')}>动手对拍</button>}
       </div>
+      <section className="takeaway stack tight">
+        <strong className="accent">合上这页，还能说清楚吗？</strong>
+        <p>{item.recall}</p>
+        <div>
+          <button className="link" onClick={() => note('')}>
+            <NotebookPen />
+            写下我的理解
+          </button>
+        </div>
+      </section>
       <footer className="stack divide">
         <div className="row wrap">
           {item.reading.map((l) => (
@@ -594,6 +616,7 @@ export function LessonBody({
           {item.source} · 第 {item.version} 版
         </small>
       </footer>
+      {quote !== undefined && <LessonNotes item={item} quote={quote} close={() => note(undefined)} />}
       {ask && (
         <Modal title="AI 老师" onClose={() => question(false)} wide>
           <div className="teacher-frame">
