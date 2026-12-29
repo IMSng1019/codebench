@@ -10,6 +10,7 @@ __pycache__/
 data/
 .private/
 /releases/
+/delivery/
 *.pem
 *.key
 *.crt

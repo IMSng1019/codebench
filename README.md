@@ -1,5 +1,7 @@
 # CodeBench
 
+当前版本为 **0.2.0-rc.2**。本机交付的安装包和源码包放在工作区的 `delivery/` 目录，克隆源码时不包含二进制包。旧站升级请先备份，按[升级说明](deploy/OFFLINE.md)保留原有用户、数据卷和密钥。
+
 给自己和受邀同学用的中文算法竞赛工作台。站内课程、题面、编辑器资源、学习记录和复盘都保存在站点。模型服务可选。只有配置好站长控制的隔离节点后，浏览器才能提交站内自测任务。
 
 [交付版本与验证](docs/RELEASE.md) · [预构建包说明](deploy/OFFLINE.md) · [开发计划](DEVELOPMENT_PLAN.md) · [当前进度](PROGRESS.md) · [架构](ARCHITECTURE.md) · [上线手册](docs/DEPLOYMENT.md) · [课程覆盖](docs/COURSE_COVERAGE.md) · [验收证据](docs/ACCEPTANCE.md)
