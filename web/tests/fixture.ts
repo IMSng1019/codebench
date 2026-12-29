@@ -36,8 +36,9 @@ export const test = baseTest.extend<{ site: Site }>({
       await use({ ...site, advanceStudyDay })
     } finally {
       if (proc.exitCode == null) proc.stdin.end('\n')
-      await exit
+      const [code] = await exit
       reader.close()
+      expect(code, '临时站点未能正常退出并清理测试库').toBe(0)
     }
   },
 })

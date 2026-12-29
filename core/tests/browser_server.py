@@ -15,8 +15,19 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 
 class Local(ThreadingMixIn, WSGIServer):
-    daemon_threads = True
+    # Join outstanding request handlers before deleting the temporary SQLite
+    # database. A browser may still be finishing a dashboard request on exit.
+    daemon_threads = False
     request_queue_size = 128
+
+    def process_request_thread(self, request, client_address):
+        from django.db import connections
+
+        try:
+            request.settimeout(5)
+            super().process_request_thread(request, client_address)
+        finally:
+            connections.close_all()
 
 
 class Quiet(WSGIRequestHandler):

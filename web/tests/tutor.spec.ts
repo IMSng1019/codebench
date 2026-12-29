@@ -42,7 +42,8 @@ const test = base.extend<{ fixture: LocalSite }>({
     } finally {
       lines.close()
       if (child.exitCode === null) child.stdin.end('\n')
-      await exited
+      const [code] = await exited
+      expect(code, '教学测试站点未能正常退出并清理测试库').toBe(0)
     }
   },
 })

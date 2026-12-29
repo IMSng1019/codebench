@@ -92,7 +92,9 @@ test.describe('真实隔离节点', () => {
     await btn(page, '交卷并复盘').click()
     await expect(page.locator('.record-card')).toContainText('独立完成')
     await page.goto(site.base + '#/map/prefix')
-    await expect(page.locator('.skill-inspect')).toContainText('2 次独立记录')
+    await expect(
+      page.locator('.skill-inspect .evidence-list .between').filter({ hasText: '解释依据' }),
+    ).toContainText('2 次独立完成')
     await shot(page, 'map', true)
     await btn(page, '我的成长').click()
     await expect(page.locator('.level-card')).toContainText('25 XP')

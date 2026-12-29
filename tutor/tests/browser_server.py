@@ -12,14 +12,10 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from socketserver import ThreadingMixIn
 from unittest.mock import patch
-from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
+from wsgiref.simple_server import WSGIRequestHandler, make_server
 
-
-class LocalServer(ThreadingMixIn, WSGIServer):
-    daemon_threads = True
-    request_queue_size = 128
+from core.tests.browser_server import Local as LocalServer
 
 
 class QuietHandler(WSGIRequestHandler):
