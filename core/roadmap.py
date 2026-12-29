@@ -118,6 +118,14 @@ RESCUE = {
 
 DEFAULT_INTERVALS = (1, 3, 7, 14)
 PASS = {"independent", "assisted"}
+STARTERS = {
+    "integers": "50000 × 50000，结果存进 long long 还可能出错吗？花几分钟看清乘法在哪一步溢出。",
+    "indices": "从第 2 个座位数到第 4 个，代码里该从几开始？用四个数把左右端点理清楚。",
+    "complexity": "20 万次查询，每次都从头扫一遍，来得及吗？先估一估，再决定要不要换做法。",
+    "prefix": "图书馆想查任意几天一共借出了多少书。先手算四天的账，再试试怎么一次应付 20 万个问题。",
+    "binary": "一排数里有三个重复的 2，怎样找到最左和最右的那个？先画出查找范围，再写代码试试。",
+    "binary-answer": "按顺序装车，每辆车最少要能装多少？从试两个容量开始，看看哪些答案可以一起排除。",
+}
 
 
 def goal_ids(goal):
@@ -189,7 +197,9 @@ def novel_transfer(record):
     )
 
 
-def project(records, checks, manual, visits, today, intervals=DEFAULT_INTERVALS, postponed=None):
+def project(
+    records, checks, manual, visits, today, intervals=DEFAULT_INTERVALS, postponed=None, *, marks=None
+):
     dates = due_dates(records, intervals, today, postponed)
     by_skill = defaultdict(list)
     for row in records:
@@ -215,10 +225,12 @@ def project(records, checks, manual, visits, today, intervals=DEFAULT_INTERVALS,
             status = "练习中"
         if any(r["status"] in PASS for r in rows):
             status = "待复习"
-        if len(ids) >= 2 and explained and delayed and transferred:
+        mastered = len(ids) >= 2 and explained and delayed and transferred
+        if mastered:
             status = "已掌握"
         if key in manual:
             status = manual[key]
+        mark, version = (marks or {}).get(key, (None, 0))
         dims = Counter()
         for entry in independent:
             dimensions = set(entry["dimensions"])
@@ -235,6 +247,10 @@ def project(records, checks, manual, visits, today, intervals=DEFAULT_INTERVALS,
             "status": status,
             "manual": key in manual,
             "checked": key in checks,
+            "mastered": mastered,
+            "lessonDone": mark if mark is not None else key in checks or status == "已掌握",
+            "marked": mark is True,
+            "markVersion": version,
             "due": due,
             "independent": len(ids),
             "assisted": sum(r["status"] == "assisted" for r in rows),
@@ -247,6 +263,8 @@ def project(records, checks, manual, visits, today, intervals=DEFAULT_INTERVALS,
                 "课程待补充"
                 if not lesson.get("variants")
                 else "已能独立做"
+                if mastered
+                else "自评已会"
                 if status == "已掌握"
                 else "还需练习"
                 if rows or key in checks or key in manual
@@ -315,9 +333,9 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
             return
         amount = min(minutes, estimate)
         if not condition:
-            condition = "能解释关键条件，并无提示完成不同情境的练习。"
+            condition = "试着用自己的话说出为什么这样做，再换一道题看看能不能自己解出来。"
         if estimate > minutes:
-            reason += " 这次只做前 " + str(amount) + " 分钟，余下内容保留。"
+            reason += f" 这次先学 {amount} 分钟，剩下的下次接着来。"
         pool.append(
             (
                 priority,
@@ -366,9 +384,9 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
             "review",
             ref,
             "无提示重做 · " + item["title"],
-            "上次借助过提示，今天换空白草稿验证。"
+            "上次看过提示。今天试试从空白草稿开始，写不下去再回看。"
             if schedule["assisted"]
-            else "到了间隔复习时间。先关掉旧代码，试着回忆关键条件。",
+            else "这道题该复习了。先不看旧代码，还记得最容易出错的那一步吗？",
             item["minutes"],
             item["lesson"],
             schedule["attempt"],
@@ -378,6 +396,8 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
         remedy, title, prompt, target = RESCUE[cause]
         if remedy not in LESSONS:
             remedy = skill
+        if graph.get(remedy, {}).get("marked"):
+            continue
         row = rows[-1]
         repeated = len(rows) > 1
         if row.get("diagnosed"):
@@ -391,30 +411,30 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
                     6,
                     "check",
                     follow,
-                    "独立验证刚才的判断",
-                    "小例子已经答对。换个陌生情境，看能否自己选方法。",
+                    "换一道新题试试",
+                    "刚才的小问题答对了。换个场景，这次自己决定用什么方法。",
                     PROBLEMS[follow]["minutes"],
                     remedy,
                     row["id"],
                     "在新题中无提示完成，并解释关键条件。",
-                    "移除已通过的短诊断，保留一次迁移验证。",
+                    "刚才的小问题不用再做了。",
                 )
             elif row["ref"] not in completed and row["ref"] in PROBLEMS:
                 add(
                     8,
                     "resume",
                     row["ref"],
-                    "回原题检验",
-                    "短诊断已通过。带着刚才的思路修改原稿。",
+                    "回到原题",
+                    "刚才的小问题答对了。回到原稿，试试能不能改对。",
                     10,
                     remedy,
                     row["id"],
                 )
             continue
         why = (
-            f"最近 {len(rows)} 次练习涉及「{CAUSES[cause]}」。"
+            f"最近 {len(rows)} 次练习都卡在了「{CAUSES[cause]}」。"
             if repeated
-            else "这次失误先用一个小例子确认原因。"
+            else "你上次记下了「" + CAUSES[cause] + "」。先看个小例子。"
         )
         add(
             3 if repeated else 7,
@@ -426,7 +446,7 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
             remedy,
             row["id"],
             "说出最小反例，再回到原题检查。",
-            "插入短课和新题" if repeated else "先诊断，暂不判弱项",
+            "这次先看短讲，再挑一道新题试试。" if repeated else "答完就可以带着思路回到原题。",
             cause,
         )
         if repeated:
@@ -437,8 +457,8 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
                     6,
                     "check",
                     new,
-                    "检查刚才的薄弱环节",
-                    "用陌生情境独立验证。",
+                    "自己试一道新题",
+                    "不看提示，看看这次能不能避开同一个坑。",
                     PROBLEMS[new]["minutes"],
                     remedy,
                     row["id"],
@@ -455,7 +475,7 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
                     "check",
                     new,
                     "换一道没见过的题",
-                    "保留本题进展，再单独验证能否迁移。",
+                    "这道题的进度留着。想试试自己能不能举一反三，可以从新题开始。",
                     PROBLEMS[new]["minutes"],
                     item["lesson"],
                     a.pk,
@@ -465,26 +485,39 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
             "resume",
             a.problem_id,
             "继续 · " + item["title"],
-            "已保留上次的代码和测试记录。" if not a.verified_at else "自测已通过，补充解法和复盘即可。",
+            "上次做到一半，接着往下做吧。"
+            if not a.verified_at
+            else "站内检测通过了。趁还记得，写下这次的思路吧。",
             5 if a.verified_at else item["minutes"],
             item["lesson"],
             a.pk,
         )
-    if profile.focus and profile.focus in LESSONS and graph[profile.focus]["status"] != "已掌握":
+    if profile.focus in LESSONS and not graph[profile.focus]["lessonDone"]:
         lesson = LESSONS[profile.focus]
         add(
             4.5,
             "lesson",
             profile.focus,
             lesson["title"],
-            "这是你选定的专题。",
+            "这是你想重点练的专题。可以直接做题，也可以先看例子。",
             lesson["minutes"],
             profile.focus,
         )
     for key in all_goal:
         lesson = LESSONS[key]
         state = graph[key]
-        if state["status"] == "已掌握":
+        if state["marked"] or (state["lessonDone"] and state["status"] == "已掌握"):
+            continue
+        if not state["lessonDone"] and (state["checked"] or state["status"] == "已掌握"):
+            add(
+                13,
+                "lesson",
+                key,
+                lesson["title"],
+                "你想再看一遍这节课。上次的答案和练习都在。",
+                lesson["minutes"],
+                key,
+            )
             continue
         unseen = [k for k in lesson["variants"] if k not in seen]
         if state["independent"] or state["assisted"]:
@@ -495,12 +528,12 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
                     "check",
                     ref,
                     "我真的会了吗",
-                    "已有练习记录，换个新情境自行选择方法。",
+                    "你已经练过类似的题。这次先把提示收起来，看看能不能自己找出方法。",
                     PROBLEMS[ref]["minutes"],
                     key,
                     state["evidence"][-1] if state["evidence"] else None,
                     "无提示完成，并说出一个适用条件。",
-                    "已移除同类重复任务，保留间隔复习。",
+                    "原来的题留到复习时再做。",
                 )
             continue
         if state["checked"]:
@@ -511,31 +544,39 @@ def recommendations(*, profile, records, graph, dates, plans, opened, seen, minu
                 ref,
                 PROBLEMS[ref]["title"],
                 (
-                    "换个情境验证判断，并试着解释依据。"
+                    "小测答对了。再看一个例子，试着解释你为什么这样选。"
                     if PROBLEMS[ref]["kind"] == "quiz"
-                    else "你已通过理解检查，用真实输入检验实现和边界。"
+                    else "小测答对了。现在试着把思路写成代码，别忘了测一下最小的输入。"
                 ),
                 PROBLEMS[ref]["minutes"],
                 key,
             )
             continue
         prev = lesson["prerequisites"]
-        missing = sum(graph.get(k, {}).get("status") not in ("已掌握", "待复习") for k in prev)
+        missing = sum(not graph[k]["lessonDone"] and graph[k]["status"] != "待复习" for k in prev)
         path = lesson["minutes"] + PROBLEMS[lesson["guided"]]["minutes"] + 5
         priority = 35 + min(3, missing) + abs(path - minutes) / 8
-        why = "先修没有已知缺口，适合尝试。" if not missing else "可先诊断，已会的先修可以跳过。"
+        if prev and not missing:
+            why = f"你已经学过「{LESSONS[prev[0]]['title']}」，这节课可以接着用。"
+        else:
+            why = lesson["prediction"]
         if state["status"] == "学习中":
-            priority = 16
-            why = "上次学到了这里，继续完成理解检查。"
+            latest = profile.last_kind == "lesson" and profile.last_ref == key
+            priority = 11 if latest else 16
+            why = (
+                "上次你读到了这里。可以继续看例子，也可以直接做题。"
+                if latest
+                else "之前读过这节课，继续看例子或试试小测。"
+            )
         elif profile.goal == "green":
             if minutes <= 20 and key in ("indices", "integers", "complexity"):
                 priority = {"indices": 23, "integers": 20, "complexity": 22}[key]
-                why = "用短时间判断一个容易丢分的细节。没有历史时先诊断。"
+                why = STARTERS[key]
             elif minutes > 20 and key in ("prefix", "binary", "binary-answer"):
                 ideal = {"prefix": 45, "binary": 60, "binary-answer": 90}[key]
                 priority = 24 + abs(ideal - minutes) / 9
-                why = "以黄题为起点，这个专题可以串起手算、实现和一次变式。"
-        if prev and missing == 0:
+                why = STARTERS[key]
+        if prev and missing == 0 and state["status"] != "学习中":
             priority -= 6
         add(
             priority,

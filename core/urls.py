@@ -18,6 +18,7 @@ urlpatterns = [
     path("catalog", learning.catalog),
     path("dashboard", learning.dashboard),
     path("lesson", learning.lesson),
+    path("lesson/mark", learning.mark_lessons),
     path("lesson/step", learning.step),
     path("quiz", learning.quiz),
     path("help", learning.help_content),

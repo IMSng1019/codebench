@@ -206,6 +206,20 @@ class PersonalArchiveTests(TestCase):
         self.assertFalse(r.json()["preview"])
         return r.json()
 
+    def test_course_checklist_restores_without_reviving_undone_marks(self):
+        item = {"ref": "binary", "version": 0}
+        self.assertEqual(send(self.client, "lesson/mark", items=[item], done=True).status_code, 200)
+        raw = self.download()
+        Evidence.objects.filter(user=self.user, kind="completion").delete()
+        self.restore(raw)
+        self.assertTrue(self.client.get("/api/dashboard").json()["skills"]["binary"]["lessonDone"])
+        send(self.client, "lesson/mark", items=[{**item, "version": 1}], done=False)
+        self.restore(raw)
+        skill = self.client.get("/api/dashboard").json()["skills"]["binary"]
+        self.assertFalse(skill["lessonDone"])
+        self.assertEqual(skill["markVersion"], 2)
+        self.assertEqual(self.upload(raw, client=self.foreign).status_code, 403)
+
     def test_export_is_readable_owned_and_opt_in(self):
         raw = self.download()
         data = json.loads(raw)["data"]

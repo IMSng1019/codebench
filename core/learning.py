@@ -277,10 +277,17 @@ def lesson(request):
     for key in LESSON_EXPOSURES.get(ref, []):
         note_exposure(user, key, "lesson:" + ref)
     example = PROBLEMS[obj["guided"]]
-    item = Evidence.objects.get_or_create(
-        user=user, key="visit:" + ref, defaults={"kind": "visit", "ref": ref, "version": obj["version"]}
-    )[0]
-    if data.get("remember", True):
+    remember = data.get("remember", True)
+    item, _ = Evidence.objects.get_or_create(
+        user=user,
+        key="visit:" + ref,
+        defaults={"kind": "visit" if remember else "preview", "ref": ref, "version": obj["version"]},
+    )
+    if remember:
+        # A quick lookup can save a prediction without taking over the learning queue.
+        if item.kind == "preview":
+            item.kind = "visit"
+            item.save(update_fields=["kind"])
         _set_last(user, "lesson", ref)
     return {
         **obj,
@@ -290,6 +297,57 @@ def lesson(request):
         "completed": Evidence.objects.filter(user=user, key="lesson:" + ref).exists(),
         "progress": item.detail,
     }
+
+
+@api("POST")
+@transaction.atomic
+def mark_lessons(request):
+    """Update only the personal checklist. Never open lessons or issue quiz credit."""
+    user, data = request.user, request.data
+    study_allowed(user)
+    items, done = data.get("items"), data.get("done")
+    if set(data) != {"items", "done"} or type(done) is not bool:
+        raise Error("请选择标为完成或取消完成。")
+    if not isinstance(items, list) or not 1 <= len(items) <= len(LESSONS):
+        raise Error("请先选出想标记的课程。")
+    versions = {}
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"ref", "version"}:
+            raise Error("课程信息不完整，请重新选择。")
+        ref = choice(item["ref"], LESSONS, "课程")
+        if ref in versions:
+            raise Error("同一节课只需选一次。")
+        versions[ref] = check_int(item["version"], 0, name="进度版本")
+
+    current = {
+        row.ref: row for row in Evidence.objects.filter(user=user, kind="completion", ref__in=versions)
+    }
+    saved = {}
+    for ref, expected in versions.items():
+        row = current.get(ref)
+        version = row.version if row else 0
+        if row and row.detail.get("done") is done and expected <= version:
+            saved[ref] = version
+            continue
+        if version != expected:
+            raise Error(
+                f"「{LESSONS[ref]['title']}」的进度已在其他页面更改。请核对最新进度再试。",
+                409,
+                "stale",
+            )
+        # Keep an explicit reversal so an older device or archive cannot resurrect a mark.
+        Evidence.objects.update_or_create(
+            user=user,
+            key="completion:" + ref,
+            defaults={
+                "kind": "completion",
+                "ref": ref,
+                "version": version + 1,
+                "detail": {"done": done},
+            },
+        )
+        saved[ref] = version + 1
+    return {"versions": saved}
 
 
 @api("POST")
@@ -338,6 +396,11 @@ def quiz(request):
                 },
             )
             award(user, "lesson", ref, ref)
+            reopened = Evidence.objects.filter(user=user, key="completion:" + ref).first()
+            if reopened and reopened.detail.get("done") is False:
+                reopened.detail = {}
+                reopened.version += 1
+                reopened.save(update_fields=["detail", "version"])
             Plan.objects.filter(user=user, kind="lesson", ref=ref).update(done=True)
         else:
             Evidence.objects.update_or_create(
@@ -713,7 +776,7 @@ def _growth(user, records, graph, today):
         "events": history,
         "badges": trophies,
         "week": week,
-        "topics": [k for k, v in graph.items() if v["status"] == "已掌握" and not v["manual"]],
+        "topics": [k for k, v in graph.items() if v["mastered"]],
     }
 
 
@@ -731,15 +794,22 @@ def _learning_state(user, minutes=None, skip=(), *, compact=False):
         Evidence.objects.filter(user=user, kind="exposure").values_list("ref", flat=True)
     )
     facts = list(
-        Evidence.objects.filter(user=user, kind__in=["lesson", "visit", "manual"]).values(
-            "ref", "kind", "detail"
+        Evidence.objects.filter(user=user, kind__in=["lesson", "visit", "manual", "completion"]).values(
+            "ref", "kind", "detail", "version"
         )
     )
     checks = {f["ref"] for f in facts if f["kind"] == "lesson"}
     visits = {f["ref"] for f in facts if f["kind"] == "visit"}
     manual = {f["ref"]: f["detail"]["status"] for f in facts if f["kind"] == "manual"}
+    marks = {
+        f["ref"]: (f["detail"].get("done"), f["version"]) for f in facts if f["kind"] == "completion"
+    }
     postponed = {p.ref: p.postponed_until for p in plans if p.kind == "problem" and p.postponed_until}
-    graph, dates = roadmap.project(records, checks, manual, visits, today, intervals, postponed)
+    graph, dates = roadmap.project(
+        records, checks, manual, visits, today, intervals, postponed, marks=marks
+    )
+    # Hide completed lesson plans without losing pin or postponement details on undo.
+    plans = [p for p in plans if p.kind != "lesson" or not graph.get(p.ref, {}).get("marked")]
     args = {
         "profile": profile,
         "records": records,
@@ -773,7 +843,7 @@ def _learning_state(user, minutes=None, skip=(), *, compact=False):
             break
     goal = roadmap.goal_ids(profile.goal)
     achieved = bool(goal) and all(graph[k]["status"] == "已掌握" for k in goal)
-    evidence_complete = achieved and all(not graph[k]["manual"] for k in goal)
+    evidence_complete = bool(goal) and all(graph[k]["mastered"] for k in goal)
     next_goal = "green" if profile.goal in ("fundamentals", "contests") else "contests"
     problems = dict(PersonalProblem.objects.filter(user=user).values_list("problem_id", "title"))
     for item in tasks:
