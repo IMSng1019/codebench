@@ -81,11 +81,11 @@
   transform: translateY(-50%);
   width: 61%;
   opacity: 0.92;
-  mask-image: linear-gradient(90deg, transparent, #000 38%);
+  mask-image: linear-gradient(90deg, transparent 12%, #000 52%);
 }
 .focus-copy {
   padding: 29px 32px;
-  max-width: 71%;
+  max-width: 61%;
   display: grid;
   gap: 12px;
 }
@@ -117,7 +117,7 @@
 }
 .hero-actions {
   margin-top: 8px;
-  gap: 12px;
+  gap: 7px;
 }
 .hero-actions button {
   background: #d1f5b9;
@@ -358,6 +358,14 @@ progress::-webkit-progress-value {
   }
 }
 @media (max-width: 680px) {
+  .hero-actions {
+    gap: 4px;
+  }
+  .hero-actions button,
+  .hero-actions .next-alt {
+    padding: 9px 8px;
+    gap: 5px;
+  }
   .today-aside {
     grid-template-columns: 1fr;
   }
@@ -380,7 +388,7 @@ progress::-webkit-progress-value {
   }
   .focus-copy {
     padding: 23px 20px;
-    max-width: 88%;
+    max-width: 100%;
   }
   .focus-copy h2 {
     font-size: 26px;

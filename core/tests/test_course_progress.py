@@ -250,6 +250,30 @@ class CourseProgress(TestCase):
         self.assertEqual(mark(self.other, "prefix").status_code, 403)
         self.assertFalse(Evidence.objects.filter(kind="completion").exists())
 
+    def test_undo_restores_automatic_progress_and_respects_intervening_changes(self):
+        send(
+            self.client, "quiz", kind="lesson", ref="prefix", answer=LESSONS["prefix"]["quiz"]["answer"]
+        )
+        mark(self.client, "prefix", done=False)
+        payload = {"items": [{"ref": "prefix", "version": 1}], "undo": True}
+        self.assertEqual(send(self.client, "lesson/mark", **payload).status_code, 200)
+        d = self.state()
+        self.assertTrue(d["skills"]["prefix"]["lessonDone"])
+        self.assertFalse(d["skills"]["prefix"]["marked"])
+        self.assertEqual(d["tasks"][0]["ref"], "library")
+        self.assertEqual(send(self.client, "lesson/mark", **payload).status_code, 409)
+        self.assertEqual(
+            send(
+                self.client, "lesson/mark", items=[{"ref": "io", "version": 0}], undo=True
+            ).status_code,
+            409,
+        )
+        self.assertEqual(send(self.other, "lesson/mark", **payload).status_code, 409)
+        self.assertEqual(send(self.client, "lesson/mark", done=True, **payload).status_code, 400)
+        self.assertEqual(
+            send(self.client, "lesson/mark", items=payload["items"], undo=False).status_code, 400
+        )
+
 
 class ChecklistRace(TransactionTestCase):
     def test_same_mark_from_two_devices(self):

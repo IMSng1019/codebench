@@ -27,6 +27,7 @@ import { beginCheck, lessonName, useSite } from './site'
 import type { Skill } from './types'
 import { Teacher } from './tutor'
 import { GoalReport } from './GoalReport'
+import { CourseSummary, MarkButton, useCourseMarks } from './CourseMarks'
 import './map.css'
 
 export function statusTone(status: string) {
@@ -115,7 +116,9 @@ function Graph({
   }
   useEffect(() => {
     center()
-  }, [selected, compact, zoom])
+    window.addEventListener('resize', center)
+    return () => window.removeEventListener('resize', center)
+  }, [selected, compact, zoom, width, height])
   function start(e: PointerEvent<HTMLDivElement>) {
     if ((e.target as HTMLElement).closest('button,[role=button]')) return
     drag.current = {
@@ -185,13 +188,11 @@ function Graph({
                   const reason = suggested
                     ? '这是一条建议路线。' +
                       (dashboard!.tasks.find((t) => t.skill === child.id)?.reason ||
-                        '同章还有一项可以迁移的技能。') +
-                      ' 你可以直接选其他章节。'
+                        '这两节课在同一章，可以放在一起学。')
                     : lessonName(catalog, id) +
                       ' 是「' +
                       child.title +
-                      '」的先修。先检查是否能处理这一步，再看 ' +
-                      child.scope
+                      '」里会用到的知识。已经会了就可以直接往后学。'
                   return (
                     <g
                       key={child.id + id}
@@ -200,7 +201,10 @@ function Graph({
                       tabIndex={0}
                       onClick={() => description(reason)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') description(reason)
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          description(reason)
+                        }
                       }}
                       className={'wire ' + (id === selected || child.id === selected ? 'chosen' : '')}
                     >
@@ -223,6 +227,7 @@ function Graph({
               return (
                 <button
                   key={node.id}
+                  aria-current={selected === node.id ? 'step' : undefined}
                   className={
                     'map-node ' + statusTone(state.status) + (selected === node.id ? ' chosen' : '')
                   }
@@ -235,8 +240,14 @@ function Graph({
                   <span>
                     <strong>{node.title}</strong>
                     <small>
-                      {state.due ? '复习到期' : state.status}
-                      {state.manual ? ' · 自评' : state.assisted && !state.independent ? ' · 有提示' : ''}
+                      {state.due ? '该复习了' : state.marked ? '课程已完成' : state.status}
+                      {state.marked
+                        ? ' · 手动'
+                        : state.manual
+                          ? ' · 自评'
+                          : state.assisted && !state.independent
+                            ? ' · 有提示'
+                            : ''}
                     </small>
                   </span>
                 </button>
@@ -270,19 +281,22 @@ function Graph({
 
 function InspectSkill({ item, choose }: { item: Skill; choose: (k: string) => void }) {
   const { catalog, dashboard, reload, preferences, user } = useSite()
+  const actions = useCourseMarks()
   const d = dashboard!,
     state = d.skills[item.id]
   const next = item.variants.find((k) => !d.seen.includes(k))
   async function adjust(status: string) {
     await post('/assess', { ref: item.id, status })
-    flash('已更新自评，原有证据仍保留')
+    flash('自评已更新，做过的题和成绩都保留了')
     reload()
   }
   return (
     <aside className="card skill-inspect stack">
       <div className="between">
         <Badge tone={statusTone(state.status)}>
-          {state.status}
+          {state.marked && !state.manual && ['未学', '学习中'].includes(state.status)
+            ? '课程已完成'
+            : state.status}
           {state.manual ? ' · 自评' : ''}
         </Badge>
         <button
@@ -311,11 +325,13 @@ function InspectSkill({ item, choose }: { item: Skill; choose: (k: string) => vo
         {!item.prerequisites.length && <small className="muted">可以从这里开始</small>}
       </div>
       <div className="stack tight">
-        <button className="primary" onClick={() => study(item.id)}>
-          <BookOpen />
-          打开课程
-          <ArrowRight className="push" />
-        </button>
+        <div className="row tight wrap">
+          <button className="primary grow" onClick={() => study(item.id)}>
+            <BookOpen />
+            打开课程
+          </button>
+          <MarkButton id={item.id} progress={state} actions={actions} />
+        </div>
         <div className="row tight">
           <button className="grow" onClick={() => work(item.guided)}>
             引导练习
@@ -326,34 +342,37 @@ function InspectSkill({ item, choose }: { item: Skill; choose: (k: string) => vo
         </div>
         {!next && <small className="muted">本专题的陌生变式已用完。可以复习或选择其他专题。</small>}
       </div>
+      <CourseSummary progress={state} />
       <div className="evidence-list divide stack tight">
-        <strong>掌握证据</strong>
+        <strong>我的练习记录</strong>
         {Object.entries(catalog.dimensions).map(([id, label]) => (
           <div className="between" key={id}>
             <span className="muted">{label}</span>
-            <span>{state.dimensions[id] ? state.dimensions[id] + ' 次独立记录' : '待验证'}</span>
+            <span>{state.dimensions[id] ? state.dimensions[id] + ' 次独立完成' : '暂无记录'}</span>
           </div>
         ))}
         <div className="row wrap tight">
           {state.evidence.slice(-4).map((pk) => (
             <button className="link" key={pk} onClick={() => go('review', pk)}>
-              记录 #{pk}
+              {d.problemNames[d.records.find((r) => r.id === pk)?.ref || ''] || '练习 #' + pk}
             </button>
           ))}
         </div>
         <p className="muted">
           {state.independent < 2
-            ? '在不同题目上独立完成，还差 ' + (2 - state.independent) + ' 道。'
+            ? state.independent
+              ? '再独立做一道不同的题，看看能不能自己找出方法。'
+              : '想检验一下？试着独立做两道不同的题。课程进度可以单独标记。'
             : !state.explain
               ? '补充对关键条件的解释。'
               : !state.transfer
                 ? '试一次陌生变式。'
                 : !state.delayed
-                  ? '隔天回忆成功即可获得延迟复习证据。'
-                  : '已满足当前技能的证据条件。'}
+                  ? '隔天再试一次，不看旧代码，看看还记不记得。'
+                  : '你已独立做过不同的题，隔天也能想起来。'}
         </p>
         <label>
-          调整掌握判断
+          我觉得自己学到哪了
           <select
             aria-label="调整掌握判断"
             value={state.manual ? state.status : 'auto'}
@@ -402,10 +421,10 @@ export function SkillMap({ initial }: { initial?: string }) {
   const children = lessons.filter((s) => s.prerequisites.includes(active.id))
   const proposed = d.tasks.map((t) => lessons.find((l) => l.id === t.skill)).filter((l): l is Skill => !!l)
   const compare = (a: Skill, b: Skill) => Number(d.skills[b.id].due) - Number(d.skills[a.id].due)
-  const sameChapter = lessons.filter(
-    (l) => l.chapter === active.chapter && d.skills[l.id].status !== '已掌握',
+  const sameChapter = lessons.filter((l) => l.chapter === active.chapter)
+  const choices = [...children.sort(compare), ...proposed, ...sameChapter].filter(
+    (l) => !d.skills[l.id].lessonDone || d.skills[l.id].due,
   )
-  const choices = [...children.sort(compare), ...proposed, ...sameChapter]
   const next = Array.from(
     new Set(choices.filter((l) => l.id !== active.id && !active.prerequisites.includes(l.id))),
   ).slice(0, Math.min(4, Math.max(2, children.length)))
@@ -425,10 +444,10 @@ export function SkillMap({ initial }: { initial?: string }) {
         sub={
           catalog.goals[user.goal] +
           ' · ' +
-          d.goalIds.filter((k) => d.skills[k].status === '已掌握').length +
+          d.goalIds.filter((k) => d.skills[k].lessonDone).length +
           ' / ' +
           d.goalIds.length +
-          ' 项技能已掌握'
+          ' 节课已完成'
         }
       >
         <button onClick={() => ask(true)}>
@@ -496,7 +515,11 @@ export function SkillMap({ initial }: { initial?: string }) {
                           onClick={() => choose(t.id)}
                         >
                           {t.title}
-                          <Badge tone={statusTone(d.skills[t.id].status)}>{d.skills[t.id].status}</Badge>
+                          <Badge
+                            tone={d.skills[t.id].lessonDone ? 'ok' : statusTone(d.skills[t.id].status)}
+                          >
+                            {d.skills[t.id].lessonDone ? '课程已完成' : d.skills[t.id].status}
+                          </Badge>
                         </button>
                       ))}
                   </div>
@@ -538,7 +561,7 @@ export function SkillMap({ initial }: { initial?: string }) {
         }}
       />
       <section className="card map-directions stack">
-        <h2>根据最近的表现</h2>
+        <h2>接下来可以学</h2>
         <div className="row wrap">
           {d.tasks.map((t, i) => (
             <button
@@ -648,7 +671,7 @@ export function GrowthPage() {
                   </button>
                 ))
               ) : (
-                <p className="muted">满足技能的独立完成、迁移与延迟回忆条件后点亮。</p>
+                <p className="muted">独立做出不同的题，能说清原因，隔天再试也会做，就能点亮专题徽章。</p>
               )}
             </div>
           </div>

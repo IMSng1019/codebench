@@ -10,15 +10,13 @@ export function GoalReport({ onSelect }: { onSelect: (key: string) => void }) {
   const state = dashboard!
   const [category, choose] = useState('')
   const byGap = (gap: string) => state.goalIds.filter((k) => state.skills[k].gap === gap)
-  const verified = state.goalIds.filter(
-    (k) => state.skills[k].status === '已掌握' && !state.skills[k].manual,
-  )
+  const verified = state.goalIds.filter((k) => state.skills[k].mastered)
   return (
     <section className="card stack map-directions">
       <div className="section-head">
         <h2>
           <Flag />
-          {state.goalComplete ? '阶段回顾' : '目标缺口'}
+          {state.goalComplete ? '阶段回顾' : '这个目标学到哪了'}
         </h2>
         <span className="muted">{catalog.goals[user.goal]}</span>
       </div>
@@ -26,8 +24,8 @@ export function GoalReport({ onSelect }: { onSelect: (key: string) => void }) {
         <div className="predict stack tight">
           <strong>
             {state.verifiedGoal
-              ? '本阶段已具备独立迁移与延迟回忆证据。'
-              : '已标记掌握全部技能，其中 ' + verified.length + ' 项有完整练习证据，其余来自自评。'}
+              ? '换一道新题、隔天再做，你都能独立完成了。'
+              : '这个阶段都学过了。其中 ' + verified.length + ' 项已通过独立练习和隔天重做，其余来自自评。'}
           </strong>
           <div className="row wrap">
             <span>可以保留当前目标继续复习，也可以切换到</span>
@@ -48,14 +46,14 @@ export function GoalReport({ onSelect }: { onSelect: (key: string) => void }) {
         </div>
       )}
       <div className="row wrap">
-        {['已能独立做', '还需练习', '待诊断', '课程待补充'].map((k) => (
+        {['已能独立做', '自评已会', '还需练习', '待诊断', '课程待补充'].map((k) => (
           <button
             className="small"
             key={k}
             aria-pressed={category === k}
             onClick={() => choose(category === k ? '' : k)}
           >
-            {k} <Badge>{byGap(k).length}</Badge>
+            {k === '待诊断' ? '还没做题' : k} <Badge>{byGap(k).length}</Badge>
           </button>
         ))}
       </div>
@@ -64,7 +62,7 @@ export function GoalReport({ onSelect }: { onSelect: (key: string) => void }) {
           {byGap(category).map((k) => (
             <button key={k} className="small" onClick={() => onSelect(k)}>
               {lessonName(catalog, k)}
-              {state.skills[k].manual ? ' · 自评' : ''}
+              {state.skills[k].marked ? ' · 课程已完成' : state.skills[k].manual ? ' · 自评' : ''}
             </button>
           ))}
           {!byGap(category).length && <p className="muted">当前没有这一类技能。</p>}

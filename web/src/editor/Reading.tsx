@@ -17,10 +17,11 @@ import {
 import { api, post } from '../api'
 import { platform, StatementEditor } from '../Bank'
 import { CheckQuestion, LessonBody, useLesson } from '../Courses'
+import { MarkButton, useCourseMarks } from '../CourseMarks'
 import { Notes, SolutionView } from '../Review'
 import { useSite, lessonName } from '../site'
-import { Badge, CopyButton, Empty, External, fail, flash, Load, Markdown, Modal } from '../ui'
-import type { Note } from '../types'
+import { Badge, CopyButton, Empty, External, fail, flash, Load, Markdown, Modal, useData } from '../ui'
+import type { Dashboard, Note } from '../types'
 import { Teacher, type Material } from '../tutor'
 import type { RunPanelRef, TestCase } from '../runs'
 import type { ProjectController } from './useProject'
@@ -100,10 +101,12 @@ function CoursePane({
 }) {
   const { catalog } = useSite()
   const { lesson, error } = useLesson(id, false)
+  const progress = useData<Dashboard>(id ? '/dashboard?compact=1' : null)
+  const actions = useCourseMarks(progress.data, progress.refresh)
   const [q, type] = useState('')
   return (
     <div className="stack">
-      <div className="between">
+      <div className="between wrap">
         <button className="link" onClick={close}>
           <ArrowLeft />
           回到原题
@@ -111,12 +114,17 @@ function CoursePane({
         <button className="text" onClick={() => see('')}>
           全部课程
         </button>
+        {id && progress.data?.skills[id] && (
+          <MarkButton id={id} progress={progress.data.skills[id]} actions={actions} />
+        )}
       </div>
+      {id && progress.error && <button onClick={progress.refresh}>重新加载课程进度</button>}
       {id ? (
-        lesson ? (
+        lesson?.id === id ? (
           <LessonBody
             key={id}
             item={lesson}
+            onQuiz={progress.refresh}
             onLesson={see}
             compact
             onExample={() => openAfterSave(lesson.guided, 'example')}

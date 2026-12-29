@@ -30,7 +30,7 @@
 .chapter-list button {
   display: flex;
   justify-content: space-between;
-  padding: 11px 13px;
+  padding: 11px 9px;
   background: none;
   border: none;
   font-size: 14px;
@@ -43,6 +43,30 @@
 }
 .chapter-list small {
   font-family: var(--mono);
+  color: var(--muted);
+}
+.course-tools {
+  min-height: 38px;
+}
+.catalog-results .mark-receipt {
+  position: sticky;
+  top: calc(var(--bar) + 8px);
+  z-index: 2;
+  box-shadow: var(--shadow);
+}
+.batch-lessons {
+  display: grid;
+  overflow-y: auto;
+  max-height: min(46dvh, 480px);
+}
+.batch-lessons label {
+  border-bottom: 1px solid var(--line);
+  min-height: 44px;
+  padding: 7px;
+  font-size: 14px;
+}
+.batch-lessons label:hover {
+  background: var(--surface);
 }
 .chapter.card {
   padding: 0;
@@ -55,17 +79,35 @@
   font-size: 17px;
 }
 .course-row {
-  white-space: normal;
   display: flex;
-  gap: 15px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  gap: 12px;
+  padding-right: 20px;
+}
+.course-open {
+  white-space: normal;
+  flex: 1;
+  min-width: 0;
+  gap: 14px;
   justify-content: flex-start;
-  padding: 17px 24px;
+  padding: 17px 12px 17px 24px;
   text-align: left;
   border: none;
-  border-top: 1px solid var(--line);
   border-radius: 0;
-  width: 100%;
   font-size: 15px;
+}
+.course-open:focus-visible {
+  outline-offset: -4px;
+}
+.course-name {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+.course-row .mark-button {
+  min-width: 112px;
 }
 .course-row small.muted {
   line-height: 1.65;
@@ -84,17 +126,77 @@
   padding-top: 19px;
 }
 .read-bar {
-  margin-bottom: 13px;
+  margin: -10px 0 10px;
+  padding: 7px 0;
+  background: var(--bg);
+  position: sticky;
+  top: var(--bar);
+  z-index: 5;
+}
+.preview-tools {
+  margin-bottom: 1rem;
+}
+.lesson-picker {
+  max-height: min(60dvh, 540px);
+  overflow: auto;
+}
+.lesson-picker h3 {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 16px 10px 8px;
+}
+.lesson-picker button {
+  width: 100%;
+  min-height: 42px;
+  text-align: left;
+  font-size: 14px;
+  white-space: normal;
+}
+.lesson-end {
+  margin-top: 24px;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--border);
+}
+.lesson-end h3 {
+  margin: 4px 0 8px;
+  font-size: 18px;
+}
+.lesson-end .grow {
+  flex-basis: 210px;
+}
+.read-after {
+  text-align: left;
+  font-size: 14px;
+  background: var(--surface);
+  border: 1px solid transparent;
+  padding: 12px 14px;
+  white-space: normal;
+}
+.read-after small {
+  display: block;
+  color: var(--muted);
+  margin-bottom: 4px;
 }
 .reader.card {
   padding: 32px clamp(24px, 3.9vw, 54px);
 }
 .read-aside {
   position: sticky;
-  top: calc(var(--bar) + 20px);
+  top: calc(var(--bar) + 60px);
+  max-height: calc(100dvh - var(--bar) - 75px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.read-aside .card {
+  padding: 19px 20px;
+  gap: 12px;
 }
 .read-aside p {
-  line-height: 1.8;
+  line-height: 1.7;
+  font-size: 13px;
+}
+.read-aside button {
+  white-space: normal;
 }
 .read-aside h2 {
   font-size: 17px;
@@ -235,8 +337,24 @@
     gap: 10px;
   }
   .course-row {
-    padding: 14px;
-    gap: 11px;
+    padding-right: 12px;
+    gap: 6px;
+  }
+  .course-open {
+    padding: 15px 6px 15px 14px;
+    gap: 5px;
+  }
+  .course-row .mark-button {
+    min-width: 0;
+    padding: 6px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .course-row .mark-button svg {
+    width: 15px;
+  }
+  .chapter > .between {
+    padding: 15px;
   }
   .course-row .small,
   .course-row .tile-symbol {
@@ -261,9 +379,51 @@
   }
   .read-aside {
     position: static;
+    overflow: visible;
+    max-height: none;
+  }
+  .read-aside .chapter-where {
+    display: none;
   }
   .prefix-line {
     grid-template-columns: 54px repeat(5, 1fr);
     gap: 4px;
+  }
+}
+@media (max-width: 680px) {
+  .read-bar {
+    margin-top: -16px;
+    gap: 3px;
+  }
+  .read-bar .row {
+    gap: 4px;
+  }
+  .read-bar button {
+    padding: 6px;
+    gap: 3px;
+    font-size: 12px;
+    min-height: 36px;
+  }
+  .read-bar .bookmark-button span,
+  .read-bar .return-catalog span,
+  .read-bar .read-prev span,
+  .read-bar .read-next span,
+  .read-bar .mark-undo,
+  .course-open > svg {
+    display: none;
+  }
+  .read-bar button {
+    min-width: 36px;
+  }
+}
+@media (max-width: 390px) {
+  .read-bar button {
+    padding: 5px;
+  }
+  .read-bar .row {
+    gap: 2px;
+  }
+  .read-bar .pick-course svg {
+    display: none;
   }
 }

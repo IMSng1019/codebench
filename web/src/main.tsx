@@ -28,6 +28,7 @@ import { api, post, setActor } from './api'
 import { Brand, fail, flash, go, Load, msg, period, useData, work } from './ui'
 import { Site, blankCatalog } from './site'
 import type { Activity, Catalog, Dashboard, User } from './types'
+import type { CourseView } from './learningPath'
 import { Today } from './Today'
 const SkillMap = lazy(() => import('./Map').then((m) => ({ default: m.SkillMap })))
 const GrowthPage = lazy(() => import('./Map').then((m) => ({ default: m.GrowthPage })))
@@ -161,6 +162,8 @@ function Countdown({ end, offset }: { end: string; offset: number }) {
 
 function Shell({ initial, logout }: { initial: User; logout: () => void }) {
   const [user, setUser] = useState(initial)
+  // Ephemeral navigation only, discarded with this account's Shell on sign-out.
+  const courseView = useRef<CourseView>({ q: '', chapter: '', filter: 'all' })
   const [page, setPage] = useState(route)
   const [name, id, extra] = page
   const [rev, bump] = useState(0)
@@ -368,6 +371,7 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
   }
   const context = {
     user,
+    courseView,
     activity,
     dark,
     catalog: catalog.data || blankCatalog,
@@ -395,8 +399,8 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
     if (name === 'admin' && user.staff) return <AdminPage section={id} />
     if (name === 'bank') return <BankPage query={id} />
     if (name === 'notebook') return <NotebookPage />
-    if (name === 'lesson') return <Reader key={id} id={id} focus={extra} />
     if (!dashboard.data) return <Load error={dashboard.error} retry={dashboard.refresh} />
+    if (name === 'lesson') return <Reader key={id} id={id} focus={extra} />
     if (name === 'courses') return <Courses query={id} />
     if (name === 'map') return <SkillMap initial={id} />
     if (name === 'growth') return <GrowthPage />

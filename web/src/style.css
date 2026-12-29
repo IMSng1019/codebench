@@ -444,6 +444,38 @@ tr:last-child > td {
   color: var(--danger);
   background: var(--red-bg);
 }
+.mark-button {
+  color: var(--accent);
+  font-size: 13px;
+  min-height: 36px;
+  padding: 6px 11px;
+}
+.mark-button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: transparent;
+}
+.mark-button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.mark-undo {
+  border-left: 1px solid currentColor;
+  padding-left: 8px;
+  font-size: 12px;
+}
+.mark-receipt {
+  border-radius: 10px;
+  padding: 8px 10px 8px 16px;
+  color: var(--accent);
+  background: var(--tint);
+  font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+}
+.course-summary {
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 560;
+}
 .page {
   max-width: 1192px;
   margin: auto;

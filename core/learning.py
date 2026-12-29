@@ -306,7 +306,8 @@ def mark_lessons(request):
     user, data = request.user, request.data
     study_allowed(user)
     items, done = data.get("items"), data.get("done")
-    if set(data) != {"items", "done"} or type(done) is not bool:
+    undo = set(data) == {"items", "undo"} and data["undo"] is True
+    if not undo and (set(data) != {"items", "done"} or type(done) is not bool):
         raise Error("请选择标为完成或取消完成。")
     if not isinstance(items, list) or not 1 <= len(items) <= len(LESSONS):
         raise Error("请先选出想标记的课程。")
@@ -326,16 +327,22 @@ def mark_lessons(request):
     for ref, expected in versions.items():
         row = current.get(ref)
         version = row.version if row else 0
-        if row and row.detail.get("done") is done and expected <= version:
+        if not undo and row and row.detail.get("done") is done and version - expected in (0, 1):
             saved[ref] = version
             continue
-        if version != expected:
+        if version != expected or (undo and (not row or "previous" not in row.detail)):
             raise Error(
                 f"「{LESSONS[ref]['title']}」的进度已在其他页面更改。请核对最新进度再试。",
                 409,
                 "stale",
             )
-        # Keep an explicit reversal so an older device or archive cannot resurrect a mark.
+        # Undo restores the original choice, including automatic progress (None).
+        # Keep the version even on reversal, so old devices/archives cannot revive a mark.
+        detail = (
+            {"done": row.detail["previous"]}
+            if undo
+            else {"done": done, "previous": row.detail.get("done") if row else None}
+        )
         Evidence.objects.update_or_create(
             user=user,
             key="completion:" + ref,
@@ -343,7 +350,7 @@ def mark_lessons(request):
                 "kind": "completion",
                 "ref": ref,
                 "version": version + 1,
-                "detail": {"done": done},
+                "detail": detail,
             },
         )
         saved[ref] = version + 1

@@ -177,6 +177,10 @@ export type Progress = {
   status: string
   manual: boolean
   checked: boolean
+  lessonDone: boolean
+  marked: boolean
+  markVersion: number
+  mastered: boolean
   due: boolean
   independent: number
   assisted: number

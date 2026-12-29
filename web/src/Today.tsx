@@ -22,7 +22,9 @@ import {
 } from 'lucide-react'
 import { Contours } from './Auth'
 import { Badge, dateTime, Empty, fail, flash, go, Modal, study, useData, work } from './ui'
-import { launch, newDraft, plan, resolveTitle, useSite } from './site'
+import { beginCheck, launch, newDraft, plan, resolveTitle, useSite } from './site'
+import { useCourseMarks } from './CourseMarks'
+import { adjacentLessons } from './learningPath'
 import type { Dashboard, Task } from './types'
 import './today.css'
 
@@ -30,35 +32,39 @@ function Journey({ task }: { task: Task }) {
   const { catalog, dashboard } = useSite()
   const d = dashboard!
   const course = catalog.lessons.find((item) => item.id === task.skill)
-  if (task.kind !== 'lesson' || !course) return null
+  if (task.kind !== 'lesson' || task.focus || !course) return null
   const progress = d.skills[course.id]
+  const fresh = course.variants.find((k) => !d.seen.includes(k))
   return (
     <div className="journey">
       <div className="between">
-        <h3>这次怎么练</h3>
-        <small className="muted">按你的进度，随时可以停下</small>
+        <h3>从哪一步开始？</h3>
+        <button className="link" onClick={() => go('courses')}>
+          自己选课
+          <ChevronRight />
+        </button>
       </div>
       <div className="journey-steps">
         {[
           {
             icon: BookMarked,
-            label: '理解原理',
-            hint: '推导与手算',
+            label: '看个例子',
+            hint: '边读边算',
             action: () => study(course.id),
             done: progress.checked,
           },
           {
             icon: CodeXml,
-            label: '动手实现',
-            hint: '引导练习',
+            label: '跟着练习',
+            hint: '随时可看提示',
             action: () => work(course.guided),
             done: d.records.some((r) => r.ref === course.guided && r.verified),
           },
           {
             icon: Waypoints,
-            label: '独立迁移',
-            hint: '陌生变式',
-            action: () => go('map', course.id),
+            label: fresh ? '独立试一题' : '回顾练习',
+            hint: fresh ? '新题，先不看提示' : '看看学到了什么',
+            action: () => (fresh ? beginCheck(fresh).catch(fail) : go('map', course.id)),
             done: progress.transfer,
           },
         ].map(({ label, hint, icon: Icon, done, action }, i) => (
@@ -66,7 +72,7 @@ function Journey({ task }: { task: Task }) {
             <span className="journey-icon">{done ? <Check /> : <Icon />}</span>
             <span>
               <strong>{label}</strong>
-              <small>{done ? '已完成' : hint}</small>
+              <small>{done && i !== 2 ? '已完成' : hint}</small>
             </span>
             <i>0{i + 1}</i>
           </button>
@@ -78,6 +84,7 @@ function Journey({ task }: { task: Task }) {
 
 export function Today() {
   const { user, dashboard, catalog, preferences, reload } = useSite()
+  const actions = useCourseMarks()
   const [skip, setSkip] = useState<string[]>([])
   const [custom, toggle] = useState(false)
   const [detail, setDetail] = useState(false)
@@ -91,6 +98,8 @@ export function Today() {
   const d = dashboard!
   const tasks = alt.data?.tasks || d.tasks
   const task = tasks[0]
+  const lesson =
+    task?.kind === 'lesson' && !task.focus ? catalog.lessons.find((l) => l.id === task.ref) : undefined
   const pinned = d.plan.some((p) => p.ref === task?.ref && p.pinned)
   const duration = (minutes: number) =>
     preferences({ minutes })
@@ -100,21 +109,25 @@ export function Today() {
         reload()
       })
       .catch(fail)
+  const readNext =
+    d.lastKind === 'lesson' && d.skills[d.lastRef]?.lessonDone
+      ? adjacentLessons(catalog.lessons, d.lastRef, (k) => d.skills[k].lessonDone).unfinished
+      : undefined
   const continueLast = () => {
-    if (d.lastKind === 'lesson') return study(d.lastRef)
+    if (d.lastKind === 'lesson') return study(readNext?.id || d.lastRef)
     const draft = d.drafts.find((t) => t.problemId === d.lastRef)
     if (draft) return go('work', 'w' + draft.workspace)
     work(d.lastRef)
   }
   const counts = d.goalIds.map((k) => d.skills[k])
-  const mastered = counts.filter((k) => k.status === '已掌握').length
+  const completed = counts.filter((k) => k.lessonDone).length
   const ready = d.reviews.filter((t) => t.ready)
   const date = new Date(d.today + 'T12:00:00')
   const primaryLabel = task
     ? {
         review: '开始复习',
         resume: '继续练习',
-        lesson: '开始学习',
+        lesson: lesson && d.lastRef === task.ref && d.lastKind === 'lesson' ? '继续学习' : '开始学习',
         problem: '打开练习',
         check: '开始独立检测',
       }[task.kind]
@@ -146,8 +159,8 @@ export function Today() {
       {d.goalComplete && (
         <div className="card between wrap" style={{ marginBottom: 18 }}>
           <div>
-            <strong>{d.verifiedGoal ? '阶段目标已达成' : '目标下的技能均已标为掌握'}</strong>
-            <p className="muted">查看证据、复习安排与下一阶段选择。</p>
+            <strong>{d.verifiedGoal ? '阶段目标已达成' : '你已经把这个阶段的知识点都标为掌握了'}</strong>
+            <p className="muted">回顾做过的题，看看接下来想练什么。</p>
           </div>
           <button className="primary" onClick={() => go('map')}>
             阶段回顾
@@ -157,6 +170,7 @@ export function Today() {
       )}
       <div className="today-grid">
         <div className="today-left">
+          {actions.notice}
           {task ? (
             <div className="card current-card">
               <div className="current-hero">
@@ -178,6 +192,19 @@ export function Today() {
                       <Shuffle />
                       换一项
                     </button>
+                    {lesson && !d.skills[lesson.id].lessonDone && (
+                      <button
+                        className="next-alt"
+                        title="标记这节课已完成，不改变练习成绩"
+                        disabled={actions.pending}
+                        onClick={async () => {
+                          if (await actions.mark([lesson.id], true)) setSkip([])
+                        }}
+                      >
+                        <Check />
+                        这节我会了
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -223,10 +250,22 @@ export function Today() {
           ) : (
             <div className="card">
               <Empty>
-                {skip.length ? '本次没有更多候选' : '当前目标已没有新的必修任务。可回顾证据或选择新目标。'}
-                <button onClick={() => (skip.length ? setSkip([]) : go('map'))}>
-                  {skip.length ? '重新选择' : '学习地图'}
-                </button>
+                {skip.length
+                  ? '这次的推荐都看过了。'
+                  : !counts.length
+                    ? '这个方向的课程还在准备中。先从现有课程里挑一节吧。'
+                    : completed === counts.length
+                      ? '这个目标里的课程都完成了。想检验一下，可以挑一道没见过的题。'
+                      : '今天暂时没有新的安排。想继续的话，可以自己选一节课。'}
+                <div className="row wrap">
+                  <button onClick={() => (skip.length ? setSkip([]) : go('courses'))}>
+                    {skip.length ? '重新选择' : '查看课程'}
+                  </button>
+                  <button className="primary" onClick={() => go('bank')}>
+                    去题库练习
+                    <ArrowRight />
+                  </button>
+                </div>
               </Empty>
             </div>
           )}
@@ -288,16 +327,26 @@ export function Today() {
               <strong>{catalog.goals[user.goal]}</strong>
             </div>
             <div className="between small">
-              <span className="muted">已掌握的技能</span>
+              <span className="muted">{counts.length ? '已完成课程' : '课程准备中'}</span>
               <strong>
-                {mastered} <span className="muted">/ {counts.length}</span>
+                {counts.length > 0 && (
+                  <>
+                    {completed} <span className="muted">/ {counts.length}</span>
+                  </>
+                )}
               </strong>
             </div>
-            <progress value={mastered} max={counts.length || 1} />
+            {counts.length > 0 && (
+              <progress value={completed} max={counts.length} aria-label="目标课程完成进度" />
+            )}
             <div className="row goal-stats">
-              {['待诊断', '还需练习', '已能独立做'].map((label) => (
+              {[
+                ['手动完成', counts.filter((k) => k.marked).length],
+                ['小测通过', counts.filter((k) => k.checked).length],
+                ['独立掌握', counts.filter((k) => k.mastered).length],
+              ].map(([label, total]) => (
                 <div key={label}>
-                  <strong>{counts.filter((k) => k.gap === label).length}</strong>
+                  <strong>{total}</strong>
                   <small>{label}</small>
                 </div>
               ))}
@@ -315,7 +364,8 @@ export function Today() {
                   <History />
                 </span>
                 <span className="grow">
-                  继续上次<small>{resolveTitle(d.lastRef, catalog, d)}</small>
+                  {readNext ? '接着往下学' : '继续上次'}
+                  <small>{readNext?.title || resolveTitle(d.lastRef, catalog, d)}</small>
                 </span>
                 <ChevronRight />
               </button>
@@ -377,17 +427,13 @@ export function Today() {
         </Modal>
       )}
       {detail && task && (
-        <Modal title="本次建议的依据" onClose={() => setDetail(false)}>
+        <Modal title="为什么推荐这项" onClose={() => setDetail(false)}>
           <div className="stack">
             <h3>{task.title}</h3>
             <p>{task.reason}</p>
             {task.change && <p>{task.change}</p>}
             <p className="muted">{task.condition}</p>
-            {task.evidence && (
-              <button onClick={() => go('review', task.evidence!)}>
-                查看第 {task.evidence} 次尝试与纠正依据
-              </button>
-            )}
+            {task.evidence && <button onClick={() => go('review', task.evidence!)}>回顾这次练习</button>}
             {tasks.length > 1 && <h3>其他选择</h3>}
             {tasks.slice(1).map((t) => (
               <div className="between" key={t.ref}>
@@ -398,7 +444,7 @@ export function Today() {
                 <button onClick={() => launch(t).catch(fail)}>开始</button>
               </div>
             ))}
-            <button onClick={() => go('map', task.skill)}>查看证据或调整掌握情况</button>
+            <button onClick={() => go('map', task.skill)}>查看学习记录或修改自评</button>
           </div>
         </Modal>
       )}

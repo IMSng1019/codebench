@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 import { post } from './api'
 import { go, work } from './ui'
 import type { Activity, Catalog, Dashboard, Task, User } from './types'
+import type { CourseView } from './learningPath'
 
 export const blankCatalog: Catalog = {
   lessons: [],
@@ -13,6 +14,7 @@ export const blankCatalog: Catalog = {
 }
 export type SiteData = {
   user: User
+  courseView: { current: CourseView }
   catalog: Catalog
   dashboard?: Dashboard
   activity: Activity

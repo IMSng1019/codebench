@@ -4,14 +4,13 @@ import {
   ArrowRight,
   Bookmark,
   BookmarkCheck,
-  BookOpenCheck,
   Bot,
-  Check,
   ChevronLeft,
   ChevronRight,
   Clock3,
   CodeXml,
   Lightbulb,
+  List,
   Play,
   RefreshCcw,
   RotateCcw,
@@ -22,12 +21,10 @@ import {
 import { post } from './api'
 import {
   Badge,
-  Empty,
   External,
   fail,
   flash,
   go,
-  Heading,
   Load,
   Markdown,
   Modal,
@@ -38,10 +35,11 @@ import {
   work,
 } from './ui'
 import { beginCheck, lessonName, useSite } from './site'
-import { statusTone } from './Map'
+import { CourseSummary, MarkButton, useCourseMarks } from './CourseMarks'
+import { adjacentLessons, filterLessons } from './learningPath'
 import { Teacher } from './tutor'
 import { Diagnostic } from './Diagnostic'
-import type { Lesson, Note, Quiz, Skill } from './types'
+import type { Lesson, Note, Quiz } from './types'
 import './courses.css'
 
 function BookmarkButton({ id }: { id: string }) {
@@ -58,133 +56,20 @@ function BookmarkButton({ id }: { id: string }) {
     data.refresh()
   }
   return (
-    <button className="ghost" onClick={() => toggle().catch(fail)}>
+    <button
+      className="ghost bookmark-button"
+      aria-label={saved ? '已收藏' : '收藏'}
+      aria-pressed={!!saved}
+      title={saved ? '取消收藏' : '收藏到个人手册'}
+      onClick={() => toggle().catch(fail)}
+    >
       {saved ? <BookmarkCheck /> : <Bookmark />}
-      {saved ? '已收藏' : '收藏'}
+      <span>{saved ? '已收藏' : '收藏'}</span>
     </button>
   )
 }
 
-export function Courses({ query }: { query?: string }) {
-  const { catalog, dashboard } = useSite()
-  const [q, set] = useState(query || '')
-  const [chapter, select] = useState('')
-  const chapters = [...new Set(catalog.lessons.map((l) => l.chapter))]
-  const match = (item: Skill) => {
-    const source = [
-      item.title,
-      item.scope,
-      item.id,
-      ...item.keywords,
-      item.chapter,
-      item.guided,
-      ...item.variants,
-    ]
-      .join(' ')
-      .toLowerCase()
-      .replace(/\s/g, '')
-    return q
-      .toLowerCase()
-      .split(/\s+/)
-      .every((k) => source.includes(k))
-  }
-  const all = catalog.lessons.filter((l) => match(l) && (!chapter || chapter === l.chapter))
-  return (
-    <>
-      <Heading title="课程与技巧" sub={catalog.lessons.length + ' 节站内课程 · 从思路推导到独立练习'}>
-        <button onClick={() => go('notebook')}>
-          <Bookmark />
-          个人手册
-        </button>
-        <button
-          className="primary"
-          onClick={() => {
-            select('ICPC 从零实战')
-            set('')
-          }}
-        >
-          <Trophy />
-          ICPC 从零实战
-        </button>
-      </Heading>
-      <div className="course-search">
-        <Query value={q} onChange={set} placeholder="搜索算法、卡住的症状或一段代码" />
-        <div className="row wrap">
-          <small className="muted">试试</small>
-          {['二分死循环', '多组数据第二组错', 'long long 还是溢出'].map((t) => (
-            <button
-              className="link"
-              key={t}
-              onClick={() => {
-                set(t)
-                select('')
-              }}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="catalog-layout">
-        <aside className="card chapter-list">
-          {['', ...chapters].map((c) => (
-            <button key={c} className={c === chapter ? 'active' : ''} onClick={() => select(c)}>
-              <span>{c || '全部课程'}</span>
-              <small>{catalog.lessons.filter((l) => !c || c === l.chapter).length}</small>
-            </button>
-          ))}
-        </aside>
-        <div className="stack">
-          {!all.length && (
-            <Empty>
-              没有找到匹配章节。
-              <button
-                onClick={() => {
-                  select('')
-                  set('')
-                }}
-              >
-                清除筛选
-              </button>
-            </Empty>
-          )}
-          {chapters
-            .filter((c) => all.some((l) => l.chapter === c))
-            .map((c) => (
-              <div className="card chapter" key={c}>
-                <div className="between">
-                  <h2>{c}</h2>
-                  <span className="muted small">{all.filter((l) => l.chapter === c).length} 节</span>
-                </div>
-                {all
-                  .filter((l) => l.chapter === c)
-                  .map((l) => {
-                    const progress = dashboard!.skills[l.id]
-                    return (
-                      <button key={l.id} className="course-row" onClick={() => study(l.id)}>
-                        <span className={'tile-symbol ' + (progress.checked ? '' : 'blue')}>
-                          {progress.checked ? <Check /> : <BookOpenCheck />}
-                        </span>
-                        <div className="grow">
-                          <strong>{l.title}</strong>
-                          <small className="muted">{l.scope}</small>
-                        </div>
-                        <Badge tone={statusTone(progress.status)}>{progress.status}</Badge>
-                        <span className="row tight muted small">
-                          <Clock3 />
-                          {l.minutes} 分钟
-                        </span>
-                        <ChevronRight />
-                      </button>
-                    )
-                  })}
-              </div>
-            ))}
-        </div>
-      </div>
-    </>
-  )
-}
+export { Courses } from './CourseCatalog'
 
 type Answer = { correct: boolean; explanation: string; answer?: number }
 export function CheckQuestion({
@@ -472,11 +357,13 @@ export function LessonBody({
   item,
   onLesson,
   onExample,
+  onQuiz,
   compact = false,
 }: {
   item: Lesson
   onLesson: (id: string) => void
   onExample: () => void
+  onQuiz?: () => void
   compact?: boolean
 }) {
   const { catalog } = useSite()
@@ -540,7 +427,7 @@ export function LessonBody({
       </header>
       {item.prerequisites.length > 0 && (
         <div className="row wrap tight">
-          <small className="muted">先修</small>
+          <small className="muted">需要时回顾</small>
           {item.prerequisites.map((s) => (
             <button key={s} className="small" onClick={() => onLesson(s)}>
               {lessonName(catalog, s)}
@@ -558,7 +445,8 @@ export function LessonBody({
           value={prediction}
           maxLength={1000}
           rows={2}
-          placeholder="写下预测或朴素思路，稍后对照推导…"
+          aria-label="我的手算和思路"
+          placeholder="写下预测或思路，哪怕只有一个数字也可以。"
           onChange={(e) => write(e.target.value)}
         />
         <div>
@@ -599,11 +487,18 @@ export function LessonBody({
             <CodeXml />
             打开带注释的示例副本
           </button>
-          <small className="muted">记录为查看参考实现，保留你的原稿。</small>
+          <small className="muted">示例会单独打开，原稿保留。这次练习会记为看过参考代码。</small>
         </div>
       )}
-      <h2 className="row">理解检查 {checked && <Badge tone="ok">已通过</Badge>}</h2>
-      <CheckQuestion id={item.id} quiz={item.quiz} onAnswer={(r) => setCheck(r.correct || checked)} />
+      <h2 className="row">课后小测 {checked && <Badge tone="ok">已通过</Badge>}</h2>
+      <CheckQuestion
+        id={item.id}
+        quiz={item.quiz}
+        onAnswer={(r) => {
+          setCheck(r.correct || checked)
+          if (r.correct) onQuiz?.()
+        }}
+      />
       <div className="row wrap">
         <button className="primary" onClick={() => work(item.guided)}>
           <Play />
@@ -628,7 +523,7 @@ export function LessonBody({
           ))}
         </div>
         <small className="muted">
-          版本 {item.version} · {item.source} · {item.id}
+          {item.source} · 第 {item.version} 版
         </small>
       </footer>
       {ask && (
@@ -673,23 +568,118 @@ export function useLesson(id: string, remember = true) {
   return { lesson, error }
 }
 
+function LessonPicker({ active, close }: { active: string; close: () => void }) {
+  const { catalog, dashboard } = useSite()
+  const [q, search] = useState('')
+  const done = (id: string) => dashboard!.skills[id].lessonDone
+  const rows = filterLessons(
+    catalog.lessons,
+    { q, chapter: '', filter: 'all' },
+    done,
+    dashboard!.problemNames,
+  )
+  const chapters = [...new Set(rows.map((l) => l.chapter))]
+  return (
+    <Modal title="选一节想学的课" onClose={close}>
+      <div className="stack">
+        <Query value={q} onChange={search} placeholder="按课程、题名或关键词查找" />
+        <div className="lesson-picker">
+          {!rows.length && <p className="muted">没找到这节课，试试另一个关键词。</p>}
+          {chapters.map((chapter) => (
+            <section key={chapter}>
+              <h3>{chapter}</h3>
+              {rows
+                .filter((l) => l.chapter === chapter)
+                .map((l) => (
+                  <button
+                    key={l.id}
+                    aria-current={l.id === active ? 'page' : undefined}
+                    className={'ghost ' + (active === l.id ? 'selected' : '')}
+                    onClick={() => {
+                      close()
+                      if (l.id !== active) study(l.id)
+                    }}
+                  >
+                    <span className="grow">{l.title}</span>
+                    {l.id === active ? (
+                      <Badge>正在读</Badge>
+                    ) : done(l.id) ? (
+                      <Badge tone="ok">已完成</Badge>
+                    ) : null}
+                    <ChevronRight />
+                  </button>
+                ))}
+            </section>
+          ))}
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 export function Reader({ id, focus }: { id: string; focus?: string }) {
   const { dashboard, catalog } = useSite()
   const { lesson: item, error } = useLesson(id)
   const [extra, lookup] = useState('')
+  const [picking, pick] = useState(false)
+  const actions = useCourseMarks()
   const more = useLesson(extra, false)
-  if (!item) return <Load error={error} />
+  if (!item || !dashboard) return <Load error={error} />
   const [cause, attempt] = focus?.split('~') || []
-  const next = item.variants.find((k) => !dashboard?.seen.includes(k))
+  const progress = dashboard.skills[id]
+  const next = item.variants.find((k) => !dashboard.seen.includes(k))
   const example = (l: Lesson) => go('work', l.guided, 'example')
+  const done = (k: string) => dashboard.skills[k].lessonDone
+  const { previous, next: following, unfinished } = adjacentLessons(catalog.lessons, id, done)
+  const chapter = catalog.lessons.filter((l) => l.chapter === item.chapter)
+  const count = chapter.filter((l) => done(l.id)).length
+  const related = catalog.lessons
+    .filter((l) => l.prerequisites.includes(id) && l.id !== following?.id)
+    .slice(0, 4)
+  async function advance() {
+    if (!progress.lessonDone && !(await actions.mark([id], true))) return
+    if (unfinished) study(unfinished.id)
+    else go('courses')
+  }
   return (
     <>
       <div className="between read-bar">
-        <button className="text" onClick={() => go('courses')}>
-          <ArrowLeft />
-          课程与技巧
-        </button>
-        <BookmarkButton id={id} />
+        <div className="row tight">
+          <button className="text return-catalog" aria-label="返回课程与技巧" onClick={() => go('courses')}>
+            <ArrowLeft />
+            <span>课程与技巧</span>
+          </button>
+          <button className="ghost pick-course" onClick={() => pick(true)}>
+            <List />
+            选课
+          </button>
+        </div>
+        <div className="row tight">
+          <BookmarkButton id={id} />
+          <MarkButton id={id} progress={progress} actions={actions} />
+          {previous && (
+            <button
+              className="read-prev"
+              aria-label="上一节"
+              title={previous.title}
+              onClick={() => study(previous.id)}
+            >
+              <ChevronLeft />
+              <span>上一节</span>
+            </button>
+          )}
+          {following && (
+            <button
+              className="read-next"
+              aria-label="下一节"
+              title={'直接看「' + following.title + '」，不改变本课进度'}
+              onClick={() => study(following.id)}
+            >
+              <span>下一节</span>
+              <ChevronRight />
+            </button>
+          )}
+        </div>
       </div>
       <div className="split-page">
         <section className="card reader">
@@ -697,14 +687,58 @@ export function Reader({ id, focus }: { id: string; focus?: string }) {
             <Diagnostic cause={cause} attempt={attempt ? Number(attempt) : undefined} />
           )}
           <LessonBody item={item} onLesson={lookup} onExample={() => example(item)} />
+          <div className="lesson-end between wrap">
+            <div className="grow">
+              <small className="muted">{unfinished ? '下一节未完成的课' : '已经读到目录末尾'}</small>
+              <h3>{unfinished?.title || '回到目录，选一节想重看的课'}</h3>
+              {progress.lessonDone ? (
+                <CourseSummary progress={progress} />
+              ) : (
+                <p className="small muted">完成只记课程进度，不影响做题成绩。</p>
+              )}
+            </div>
+            <button className="primary" onClick={advance} disabled={actions.pending}>
+              {progress.lessonDone
+                ? unfinished
+                  ? '接着学'
+                  : '返回目录'
+                : unfinished
+                  ? '完成并继续'
+                  : '完成并返回目录'}
+              <ArrowRight />
+            </button>
+          </div>
         </section>
         <aside className="stack read-aside">
+          <section className="card stack chapter-where">
+            <div className="between">
+              <h2>本章进度</h2>
+              <small className="muted">
+                {count} / {chapter.length} 节
+              </small>
+            </div>
+            <progress value={count} max={chapter.length} aria-label="本章已完成" />
+            {progress.lessonDone ? (
+              <CourseSummary progress={progress} />
+            ) : (
+              <p className="muted">已经会了？可以直接标为完成，也可以只往后翻。小测和练习都留着。</p>
+            )}
+            {following && (
+              <button className="read-after" onClick={() => study(following.id)}>
+                <span className="grow">
+                  <small>下一节</small>
+                  {following.title}
+                </span>
+                <ArrowRight />
+              </button>
+            )}
+          </section>
           <div className="card stack">
             <div className="section-head">
               <h2>动手练习</h2>
               <Target />
             </div>
-            <p className="muted">理解原理后，先完成引导练习。准备好了再试一道没有提示的新题。</p>
+            <p className="muted">想边看边练，就从下面这题开始。也可以直接挑战一道没有提示的新题。</p>
             <button className="primary" onClick={() => work(item.guided)}>
               <Play />
               {item.guidedTitle}
@@ -714,23 +748,20 @@ export function Reader({ id, focus }: { id: string; focus?: string }) {
                 我真的会了吗 <ArrowRight />
               </button>
             ) : (
-              <p className="muted">本课的陌生变式已经练过，可在复盘中重做。</p>
+              <p className="muted">本课的新题都见过了，可以去复盘页挑一道重做。</p>
             )}
             <button className="link" onClick={() => go('map', id)}>
-              查看技能证据
+              查看学习记录与自评
             </button>
           </div>
           <div className="card stack">
-            <h3>关联内容</h3>
-            {catalog.lessons
-              .filter((l) => l.prerequisites.includes(id))
-              .slice(0, 5)
-              .map((l) => (
-                <button className="link" key={l.id} onClick={() => study(l.id)}>
-                  {l.title}
-                  <ChevronRight className="push" />
-                </button>
-              ))}
+            {related.length > 0 && <h3>还可以接着学</h3>}
+            {related.map((l) => (
+              <button className="link" key={l.id} onClick={() => study(l.id)}>
+                {l.title}
+                <ChevronRight className="push" />
+              </button>
+            ))}
             <button onClick={() => go('bank', id)}>
               <Search />
               相关练习与拓展题
@@ -738,15 +769,25 @@ export function Reader({ id, focus }: { id: string; focus?: string }) {
           </div>
         </aside>
       </div>
+      {picking && <LessonPicker active={id} close={() => pick(false)} />}
       {extra && (
         <Modal title="先修速查" wide onClose={() => lookup('')}>
-          {more.lesson ? (
-            <LessonBody
-              key={extra}
-              item={more.lesson}
-              onLesson={lookup}
-              onExample={() => example(more.lesson!)}
-            />
+          {more.lesson && more.lesson.id === extra ? (
+            <>
+              <div className="between preview-tools">
+                <button className="link" onClick={() => study(extra)}>
+                  打开完整课程
+                  <ArrowRight />
+                </button>
+                <MarkButton id={extra} progress={dashboard.skills[extra]} actions={actions} />
+              </div>
+              <LessonBody
+                key={extra}
+                item={more.lesson}
+                onLesson={lookup}
+                onExample={() => example(more.lesson!)}
+              />
+            </>
           ) : (
             <Load error={more.error} />
           )}
