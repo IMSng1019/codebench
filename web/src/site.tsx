@@ -15,6 +15,7 @@ export const blankCatalog: Catalog = {
 export type SiteData = {
   user: User
   courseView: { current: CourseView }
+  lessonSaves: Set<() => Promise<void>>
   catalog: Catalog
   dashboard?: Dashboard
   activity: Activity
@@ -26,6 +27,9 @@ export type SiteData = {
 export const Site = createContext<SiteData | null>(null)
 export function useSite() {
   return useContext(Site)!
+}
+export async function flushLessons(saves: SiteData['lessonSaves']) {
+  await Promise.all([...saves].map((save) => save()))
 }
 export function lessonName(catalog: Catalog, id: string) {
   return catalog.lessons.find((n) => n.id === id)?.title || id

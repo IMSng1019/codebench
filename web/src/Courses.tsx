@@ -34,12 +34,13 @@ import {
   useData,
   work,
 } from './ui'
-import { beginCheck, lessonName, useSite } from './site'
+import { beginCheck, flushLessons, lessonName, useSite } from './site'
+import { LessonShortcuts, useLessonDraft } from './LessonDraft'
 import { CourseSummary, MarkButton, useCourseMarks } from './CourseMarks'
 import { adjacentLessons, filterLessons } from './learningPath'
 import { Teacher } from './tutor'
 import { Diagnostic } from './Diagnostic'
-import type { Lesson, Note, Quiz } from './types'
+import type { BinaryState, Lesson, LessonSection, Note, PrefixState, Quiz } from './types'
 import './courses.css'
 
 function BookmarkButton({ id }: { id: string }) {
@@ -135,19 +136,22 @@ export function CheckQuestion({
   )
 }
 
-function PrefixDemo() {
-  const [left, setLeft] = useState(2),
-    [right, setRight] = useState(4)
-  const [pos, step] = useState(0)
+function PrefixDemo({ value, change }: { value?: PrefixState; change: (demo: PrefixState) => void }) {
+  const { left, right, pos } = value ?? { left: 2, right: 4, pos: 0 }
+  const step = (pos: number) => change({ left, right, pos })
   const terms = [0, 3, -2, 5, 4],
     sums = [0, 3, 1, 6, 10]
   return (
-    <div className="stack prefix-demo">
+    <div className="stack prefix-demo" tabIndex={-1} data-section="demo">
       <div className="row wrap">
         <strong>选择闭区间</strong>
         <label className="toggle">
-          l
-          <select value={left} onChange={(e) => setLeft(+e.target.value)}>
+          左端
+          <select
+            aria-label="区间左端点"
+            value={left}
+            onChange={(e) => change({ left: +e.target.value, right, pos })}
+          >
             {[1, 2, 3, 4].map((k) => (
               <option key={k} disabled={k > right}>
                 {k}
@@ -156,8 +160,12 @@ function PrefixDemo() {
           </select>
         </label>
         <label className="toggle">
-          r
-          <select value={right} onChange={(e) => setRight(+e.target.value)}>
+          右端
+          <select
+            aria-label="区间右端点"
+            value={right}
+            onChange={(e) => change({ left, right: +e.target.value, pos })}
+          >
             {[1, 2, 3, 4].map((k) => (
               <option key={k} disabled={k < left}>
                 {k}
@@ -185,10 +193,29 @@ function PrefixDemo() {
           ))}
         </div>
       ))}
+      <p role="status" className="demo-guide">
+        {pos === 0
+          ? '还没开始借还时，总数是 0，把它放在第 0 格。'
+          : '第 ' +
+            pos +
+            ' 天，' +
+            (terms[pos] < 0 ? '还了 ' + -terms[pos] : '借出 ' + terms[pos]) +
+            ' 本，累计 ' +
+            sums[pos - 1] +
+            (terms[pos] < 0 ? ' − ' : ' + ') +
+            Math.abs(terms[pos]) +
+            ' = ' +
+            sums[pos] +
+            ' 本。'}
+        {pos >= right &&
+          (left === 1
+            ? '从第 1 天开始，前面没有要扣掉的数。'
+            : '只看第 ' + left + ' 到第 ' + right + ' 天，要减去前 ' + (left - 1) + ' 天的总数。')}
+      </p>
       <div className="between wrap">
         <em>
           {pos < right
-            ? '先填出右端的累计值。'
+            ? '再算 ' + (right - pos) + ' 格就能回答。'
             : sums[right] + ' − ' + sums[left - 1] + ' = ' + (sums[right] - sums[left - 1])}
         </em>
         <div className="row tight">
@@ -207,10 +234,9 @@ function PrefixDemo() {
   )
 }
 
-function BinaryDemo() {
-  const [target, set] = useState(2),
-    [last, mode] = useState(false),
-    [pos, step] = useState(0)
+function BinaryDemo({ value, change }: { value?: BinaryState; change: (demo: BinaryState) => void }) {
+  const { target, last, pos } = value ?? { target: 2, last: false, pos: 0 }
+  const step = (pos: number) => change({ target, last, pos })
   const a = [1, 2, 2, 2, 5],
     steps: { lo: number; hi: number; mid: number; ok: boolean }[] = []
   let lo = 0,
@@ -225,14 +251,13 @@ function BinaryDemo() {
   const state = steps[pos],
     ans = last ? lo : lo + 1
   return (
-    <div className="stack">
+    <div className="stack prefix-demo binary-demo" tabIndex={-1} data-section="demo">
       <div className="row wrap">
         <select
           aria-label="二分条件"
           value={last ? 'last' : 'first'}
           onChange={(e) => {
-            mode(e.target.value === 'last')
-            step(0)
+            change({ target, last: e.target.value === 'last', pos: 0 })
           }}
         >
           <option value="first">第一个 ≥ x 的位置</option>
@@ -241,10 +266,10 @@ function BinaryDemo() {
         <label className="toggle">
           x
           <select
+            aria-label="查找的数"
             value={target}
             onChange={(e) => {
-              set(+e.target.value)
-              step(0)
+              change({ target: +e.target.value, last, pos: 0 })
             }}
           >
             {[0, 1, 2, 3, 5, 6].map((n) => (
@@ -254,7 +279,13 @@ function BinaryDemo() {
         </label>
       </div>
       <div className="prefix-line">
-        <small>值</small>
+        <small>位置</small>
+        {a.map((_, i) => (
+          <small key={i}>{i + 1}</small>
+        ))}
+      </div>
+      <div className="prefix-line">
+        <small>数值</small>
         {a.map((v, i) => (
           <div
             key={i}
@@ -274,27 +305,38 @@ function BinaryDemo() {
           </div>
         ))}
       </div>
-      <p>
+      <p role="status" className="demo-guide">
         {state
-          ? '首个' +
-            (last ? '大于' : '不小于') +
-            ' x 的候选范围 [' +
+          ? '第 ' +
+            (pos + 1) +
+            ' 步，在 [' +
             (state.lo + 1) +
             ', ' +
             (state.hi + 1) +
-            ']，检查第 ' +
+            '] 里找第一个 ' +
+            (last ? '大于 ' : '不小于 ') +
+            target +
+            ' 的位置。第 ' +
             (state.mid + 1) +
-            ' 个数，' +
-            (state.ok ? '保留中点为新右端。' : '排除中点及其左侧。')
+            ' 个数是 ' +
+            a[state.mid] +
+            '，' +
+            (state.ok ? '符合条件。先把它留作答案，再向左找。' : '不符合，连同它左边的数一起排除。')
           : ans >= 1 && ans <= a.length
-            ? '位置是 ' + ans + '（从 1 起）。'
+            ? (last ? '最后一个不大于 ' : '第一个不小于 ') +
+              target +
+              ' 的位置是 ' +
+              ans +
+              '，这里的数是 ' +
+              a[ans - 1] +
+              '。'
             : '没有满足条件的元素。'}
       </p>
       <small className="muted">
         位置 6 表示越过末尾，不读取它的值。
         {last ? '查找最后一个不大于 x 的位置时，把首个大于 x 的位置减 1。' : ''}
       </small>
-      <div className="row tight">
+      <div className="row tight wrap">
         <button onClick={() => step(0)}>重置</button>
         <button disabled={!pos} onClick={() => step(pos - 1)}>
           上一步
@@ -310,7 +352,7 @@ function BinaryDemo() {
 function Trace({ item, pos, set }: { item: Lesson; pos: number; set: (n: number) => void }) {
   const { columns, rows } = item.trace
   return (
-    <div className="trace stack">
+    <div className="trace stack" tabIndex={-1} data-section="trace">
       <div className="between wrap">
         <strong>跟踪关键状态</strong>
         <div className="row tight">
@@ -368,42 +410,18 @@ export function LessonBody({
 }) {
   const { catalog } = useSite()
   const [reveal, show] = useState(false)
-  const [prediction, write] = useState(item.progress.prediction || '')
-  const [pos, step] = useState(item.progress.step || 0)
+  const { draft, change, status, warning } = useLessonDraft(item)
   const [selected, setSelected] = useState('')
   const [ask, question] = useState(false)
   const [checked, setCheck] = useState(item.completed)
-  const touched = useRef(false)
-  const pending = useRef<{ ref: string; prediction: string; step: number } | null>(null)
   const root = useRef<HTMLElement>(null)
-  useEffect(() => {
-    if (!touched.current) {
-      touched.current = true
-      return
-    }
-    pending.current = { ref: item.id, prediction, step: pos }
-    const timer = setTimeout(() => {
-      const snapshot = pending.current
-      if (snapshot)
-        post('/lesson/step', snapshot)
-          .then(() => {
-            if (pending.current === snapshot) pending.current = null
-          })
-          .catch(fail)
-    }, 450)
-    return () => clearTimeout(timer)
-  }, [item.id, prediction, pos])
-  useEffect(() => {
-    const flush = () => {
-      const data = pending.current
-      if (data) post('/lesson/step', data).catch(fail)
-    }
-    window.addEventListener('pagehide', flush)
-    return () => {
-      window.removeEventListener('pagehide', flush)
-      flush()
-    }
-  }, [])
+  const jump = (section: LessonSection) => {
+    const target = root.current?.querySelector<HTMLElement>('[data-section="' + section + '"]')
+    if (!target) return
+    target.scrollIntoView({ block: 'start' })
+    target.focus({ preventScroll: true })
+    if (section !== draft.section) change({ section })
+  }
   return (
     <article
       className={'lesson-body stack' + (compact ? ' mini' : '')}
@@ -424,6 +442,7 @@ export function LessonBody({
       <header>
         <h1>{item.title}</h1>
         <p className="muted">{item.scope}</p>
+        <LessonShortcuts item={item} jump={jump} />
       </header>
       {item.prerequisites.length > 0 && (
         <div className="row wrap tight">
@@ -435,20 +454,22 @@ export function LessonBody({
           ))}
         </div>
       )}
-      <section className="predict stack">
-        <div className="row accent">
+      <section className="predict stack" tabIndex={-1} data-section="start">
+        <div className="row accent wrap">
           <Lightbulb />
           <strong>先想一想</strong>
+          {status}
         </div>
         <Markdown text={item.prediction} />
         <textarea
-          value={prediction}
+          value={draft.prediction || ''}
           maxLength={1000}
           rows={2}
           aria-label="我的手算和思路"
           placeholder="写下预测或思路，哪怕只有一个数字也可以。"
-          onChange={(e) => write(e.target.value)}
+          onChange={(e) => change({ prediction: e.target.value, section: 'start' })}
         />
+        {warning}
         <div>
           <button onClick={() => show(!reveal)}>
             {reveal ? '收起解答' : '核对我的思路'}
@@ -457,17 +478,31 @@ export function LessonBody({
         </div>
         {reveal && <Markdown text={item.predictionAnswer} />}
       </section>
-      {item.id === 'prefix' && <PrefixDemo />}
-      {item.id === 'binary' && <BinaryDemo />}
-      <h2>从小例子开始推导</h2>
+      {item.id === 'prefix' && (
+        <PrefixDemo
+          value={draft.demo && 'left' in draft.demo ? draft.demo : undefined}
+          change={(demo) => change({ demo, section: 'demo' })}
+        />
+      )}
+      {item.id === 'binary' && (
+        <BinaryDemo
+          value={draft.demo && 'target' in draft.demo ? draft.demo : undefined}
+          change={(demo) => change({ demo, section: 'demo' })}
+        />
+      )}
+      <h2 tabIndex={-1} data-section="steps">
+        从小例子开始推导
+      </h2>
       {item.steps.map((p, i) => (
         <div key={i} className="reason-step">
           <span>{i + 1}</span>
           <Markdown text={p} />
         </div>
       ))}
-      <Trace item={item} pos={pos} set={step} />
-      <h2>为什么成立</h2>
+      <Trace item={item} pos={draft.step || 0} set={(step) => change({ step, section: 'trace' })} />
+      <h2 tabIndex={-1} data-section="proof">
+        为什么成立
+      </h2>
       <Markdown text={item.proof} />
       <h3>代价与适用条件</h3>
       <Markdown text={item.complexity} />
@@ -490,7 +525,9 @@ export function LessonBody({
           <small className="muted">示例会单独打开，原稿保留。这次练习会记为看过参考代码。</small>
         </div>
       )}
-      <h2 className="row">课后小测 {checked && <Badge tone="ok">已通过</Badge>}</h2>
+      <h2 className="row" tabIndex={-1} data-section="quiz">
+        课后小测 {checked && <Badge tone="ok">已通过</Badge>}
+      </h2>
       <CheckQuestion
         id={item.id}
         quiz={item.quiz}
@@ -618,7 +655,7 @@ function LessonPicker({ active, close }: { active: string; close: () => void }) 
 }
 
 export function Reader({ id, focus }: { id: string; focus?: string }) {
-  const { dashboard, catalog } = useSite()
+  const { dashboard, catalog, lessonSaves } = useSite()
   const { lesson: item, error } = useLesson(id)
   const [extra, lookup] = useState('')
   const [picking, pick] = useState(false)
@@ -637,6 +674,7 @@ export function Reader({ id, focus }: { id: string; focus?: string }) {
     .filter((l) => l.prerequisites.includes(id) && l.id !== following?.id)
     .slice(0, 4)
   async function advance() {
+    await flushLessons(lessonSaves)
     if (!progress.lessonDone && !(await actions.mark([id], true))) return
     if (unfinished) study(unfinished.id)
     else go('courses')
@@ -697,7 +735,7 @@ export function Reader({ id, focus }: { id: string; focus?: string }) {
                 <p className="small muted">完成只记课程进度，不影响做题成绩。</p>
               )}
             </div>
-            <button className="primary" onClick={advance} disabled={actions.pending}>
+            <button className="primary" onClick={() => advance().catch(fail)} disabled={actions.pending}>
               {progress.lessonDone
                 ? unfinished
                   ? '接着学'
@@ -744,7 +782,13 @@ export function Reader({ id, focus }: { id: string; focus?: string }) {
               {item.guidedTitle}
             </button>
             {next ? (
-              <button onClick={() => beginCheck(next).catch(fail)}>
+              <button
+                onClick={() =>
+                  flushLessons(lessonSaves)
+                    .then(() => beginCheck(next))
+                    .catch(fail)
+                }
+              >
                 我真的会了吗 <ArrowRight />
               </button>
             ) : (
@@ -771,7 +815,15 @@ export function Reader({ id, focus }: { id: string; focus?: string }) {
       </div>
       {picking && <LessonPicker active={id} close={() => pick(false)} />}
       {extra && (
-        <Modal title="先修速查" wide onClose={() => lookup('')}>
+        <Modal
+          title="先修速查"
+          wide
+          onClose={() =>
+            flushLessons(lessonSaves)
+              .then(() => lookup(''))
+              .catch(fail)
+          }
+        >
           {more.lesson && more.lesson.id === extra ? (
             <>
               <div className="between preview-tools">
@@ -784,7 +836,11 @@ export function Reader({ id, focus }: { id: string; focus?: string }) {
               <LessonBody
                 key={extra}
                 item={more.lesson}
-                onLesson={lookup}
+                onLesson={(ref) =>
+                  flushLessons(lessonSaves)
+                    .then(() => lookup(ref))
+                    .catch(fail)
+                }
                 onExample={() => example(more.lesson!)}
               />
             </>

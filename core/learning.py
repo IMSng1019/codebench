@@ -295,7 +295,8 @@ def lesson(request):
         "guidedTitle": example["title"],
         "hasCode": bool(example["code"]),
         "completed": Evidence.objects.filter(user=user, key="lesson:" + ref).exists(),
-        "progress": item.detail,
+        "progress": {k: v for k, v in item.detail.items() if k != "revision"},
+        "progressRevision": item.detail.get("revision", 0),
     }
 
 
@@ -357,18 +358,51 @@ def mark_lessons(request):
     return {"versions": saved}
 
 
+def _demo_state(ref, demo):
+    if not isinstance(demo, dict):
+        raise Error("手算步骤不完整。")
+    if ref == "prefix" and set(demo) == {"left", "right", "pos"}:
+        left = check_int(demo["left"], 1, 4, "左端点")
+        check_int(demo["right"], left, 4, "右端点")
+        check_int(demo["pos"], 0, 4, "天数")
+    elif ref == "binary" and set(demo) == {"target", "last", "pos"}:
+        target = check_int(demo["target"], 0, 6, "查找的数")
+        if target == 4 or type(demo["last"]) is not bool:
+            raise Error("请重新选择二分条件。")
+        check_int(demo["pos"], 0, 3, "二分步数")
+    else:
+        raise Error("手算步骤和这节课对不上，请重新打开课程。")
+    return demo
+
+
 @api("POST")
 @transaction.atomic
 def step(request):
     study_allowed(request.user)
-    ref = choice(request.data.get("ref"), LESSONS, "课程")
+    data = request.data
+    ref = choice(data.get("ref"), LESSONS, "课程")
     row = Evidence.objects.get(user=request.user, key="visit:" + ref)
-    row.detail = {
-        "step": check_int(request.data.get("step"), 0, len(LESSONS[ref]["trace"]["rows"])),
-        "prediction": check_string(request.data.get("prediction", ""), 1000, empty=True),
+    expected = check_int(data.get("revision", 0), 0, name="手算版本")
+    draft = {
+        "step": check_int(data.get("step"), 0, len(LESSONS[ref]["trace"]["rows"])),
+        "prediction": check_string(data.get("prediction", ""), 1000, empty=True),
     }
+    if "demo" in data:
+        draft["demo"] = _demo_state(ref, data["demo"])
+    if "section" in data:
+        sections = ["start", "steps", "trace", "proof", "quiz"]
+        if ref in ("prefix", "binary"):
+            sections.append("demo")
+        draft["section"] = choice(data["section"], sections, "阅读位置")
+    # The content edition and the student's edit sequence are independent.
+    revision = row.detail.get("revision", 0)
+    if row.detail == {**draft, "revision": revision} and revision - expected in (0, 1):
+        return {"ok": True, "revision": revision}
+    if expected != revision:
+        raise Error("另一页已经保存了新内容。请对照两份手算，再选择保留哪份。", 409, "stale")
+    row.detail = {**draft, "revision": revision + 1}
     row.save(update_fields=["detail"])
-    return {"ok": True}
+    return {"ok": True, "revision": revision + 1}
 
 
 @api("POST")

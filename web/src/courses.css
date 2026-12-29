@@ -206,6 +206,47 @@
   gap: 19px;
   line-height: 1.85;
 }
+.lesson-body [data-section] {
+  scroll-margin-top: calc(var(--bar) + 72px);
+}
+.lesson-body.mini [data-section] {
+  scroll-margin-top: 16px;
+}
+.lesson-shortcuts {
+  margin-top: 10px;
+  gap: 4px 18px;
+}
+.lesson-shortcuts button {
+  min-height: 32px;
+  font-size: 13px;
+}
+.draft-sync {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.draft-sync svg {
+  width: 15px;
+}
+.draft-conflict {
+  padding: 16px;
+  background: var(--panel);
+  border-radius: 12px;
+}
+.draft-conflict pre {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 165px;
+  overflow: auto;
+  font: inherit;
+}
+.demo-guide {
+  background: var(--surface);
+  border-radius: 8px;
+  padding: 10px 12px;
+  line-height: 1.7;
+}
 .lesson-body header h1 {
   font-size: 31px;
   margin: 0 0 11px;

@@ -53,6 +53,15 @@ export interface Catalog {
   verdicts: string[]
   states: string[]
 }
+export type LessonSection = 'start' | 'demo' | 'steps' | 'trace' | 'proof' | 'quiz'
+export type PrefixState = { left: number; right: number; pos: number }
+export type BinaryState = { target: number; last: boolean; pos: number }
+export type LessonDraft = {
+  step?: number
+  prediction?: string
+  demo?: PrefixState | BinaryState
+  section?: LessonSection
+}
 export type Lesson = Skill & {
   prediction: string
   predictionAnswer: string
@@ -66,7 +75,8 @@ export type Lesson = Skill & {
   guidedTitle: string
   hasCode: boolean
   completed: boolean
-  progress: { step?: number; prediction?: string }
+  progress: LessonDraft
+  progressRevision: number
 }
 export type ProblemMeta = {
   id: string

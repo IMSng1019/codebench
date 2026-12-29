@@ -26,7 +26,7 @@ import {
 import { Auth } from './Auth'
 import { api, post, setActor } from './api'
 import { Brand, fail, flash, go, Load, msg, period, useData, work } from './ui'
-import { Site, blankCatalog } from './site'
+import { Site, blankCatalog, flushLessons } from './site'
 import type { Activity, Catalog, Dashboard, User } from './types'
 import type { CourseView } from './learningPath'
 import { Today } from './Today'
@@ -164,6 +164,7 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
   const [user, setUser] = useState(initial)
   // Ephemeral navigation only, discarded with this account's Shell on sign-out.
   const courseView = useRef<CourseView>({ q: '', chapter: '', filter: 'all' })
+  const [lessonSaves] = useState(() => new Set<() => Promise<void>>())
   const [page, setPage] = useState(route)
   const [name, id, extra] = page
   const [rev, bump] = useState(0)
@@ -278,6 +279,7 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
     const navigate = async (event: HashChangeEvent) => {
       const ticket = ++nextVisit
       try {
+        await flushLessons(lessonSaves)
         if (guard.current) await guard.current()
       } catch (error) {
         if (ticket !== nextVisit) return
@@ -326,7 +328,7 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
       window.removeEventListener('cb:guard', flush)
       window.removeEventListener('focus', refreshActivity)
     }
-  }, [refreshActivity, reload])
+  }, [refreshActivity, reload, lessonSaves])
   useEffect(() => {
     const exam = activity?.exam,
       race = activity?.contest
@@ -359,9 +361,9 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
             : name
   const changePage = (dest: string) => {
     const run = () => (dest === 'exit' ? logout() : go(dest))
-    if (guard.current)
-      guard
-        .current(true)
+    if (guard.current || lessonSaves.size)
+      flushLessons(lessonSaves)
+        .then(() => guard.current?.(true))
         .then(run)
         .catch((e) => {
           if (dest === 'exit' && confirm('改动尚未同步。确认退出并放弃本页未保存的内容？')) logout()
@@ -372,6 +374,7 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
   const context = {
     user,
     courseView,
+    lessonSaves,
     activity,
     dark,
     catalog: catalog.data || blankCatalog,

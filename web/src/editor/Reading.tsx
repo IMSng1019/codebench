@@ -19,7 +19,7 @@ import { platform, StatementEditor } from '../Bank'
 import { CheckQuestion, LessonBody, useLesson } from '../Courses'
 import { MarkButton, useCourseMarks } from '../CourseMarks'
 import { Notes, SolutionView } from '../Review'
-import { useSite, lessonName } from '../site'
+import { useSite, lessonName, flushLessons } from '../site'
 import { Badge, CopyButton, Empty, External, fail, flash, Load, Markdown, Modal, useData } from '../ui'
 import type { Dashboard, Note } from '../types'
 import { Teacher, type Material } from '../tutor'
@@ -241,7 +241,7 @@ export function Reading({
   expand,
   openAfterSave,
 }: ReadProps) {
-  const { catalog, user, preferences } = useSite()
+  const { catalog, user, preferences, lessonSaves } = useSite()
   const { snapshot: s, problem: p, contest, independent } = c.data
   const [tab, choose] = useState<'question' | 'course' | 'notes'>('question')
   const [form, setForm] = useState(false),
@@ -297,6 +297,12 @@ export function Reading({
   }
   function changeTab(next: typeof tab) {
     if (!allowed && next !== 'question') return assistance()
+    if (tab === 'course' && next !== 'course') {
+      flushLessons(lessonSaves)
+        .then(() => choose(next))
+        .catch(fail)
+      return
+    }
     if (next === 'course' && local)
       post('/help/context', { ref: p.id, level: 2, source: 'course' }).catch(fail)
     choose(next)
@@ -456,8 +462,12 @@ export function Reading({
           <div className="read-scroll">
             <CoursePane
               id={courseId}
-              see={see}
-              close={() => choose('question')}
+              see={(id) =>
+                flushLessons(lessonSaves)
+                  .then(() => see(id))
+                  .catch(fail)
+              }
+              close={() => changeTab('question')}
               openAfterSave={openAfterSave}
             />
           </div>
