@@ -514,8 +514,9 @@ function Create({ list }: { list: Listing }) {
             <PickProblems items={bank} selected={selected} change={pick} />
             {!!links.length && (
               <Banner>
-                仅有链接的题目请提前补充题面。
-                {rules.external ? '只会单独打开原题。' : '本场原题链接已关闭，可在线下读题。'}
+                {rules.external
+                  ? '比赛期间可在新标签页打开原题，登录和提交请在原站完成。'
+                  : '本场关闭原题链接。请提前准备有权使用的题面，或在线下读题。'}
               </Banner>
             )}
             {!allow && (

@@ -96,6 +96,25 @@ class ApplicationPolicy(SimpleTestCase):
 
 
 class PrivateEndpoints(TestCase):
+    def test_only_the_app_can_frame_the_public_problem_path(self):
+        for path in ("/", "/index.html", "/api/session"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                policy = dict(
+                    directive.strip().split(" ", 1)
+                    for directive in response["Content-Security-Policy"].split(";")
+                    if directive.strip()
+                )
+                self.assertEqual(
+                    policy.get("frame-src"),
+                    "https://www.luogu.com.cn/problem/" if path != "/api/session" else "'none'",
+                )
+                self.assertEqual(policy["frame-ancestors"], "'none'")
+                self.assertEqual(policy["connect-src"], "'self'")
+                self.assertEqual(policy["script-src"], "'self'")
+                self.assertEqual(policy["form-action"], "'self'")
+                self.assertEqual(response["Referrer-Policy"], "no-referrer")
+
     def test_no_public_api_for_course_and_user_data(self):
         for path in (
             "dashboard",

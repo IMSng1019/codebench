@@ -239,6 +239,57 @@
   flex: 1;
   overflow: hidden;
 }
+.original-actions {
+  align-items: flex-start;
+  padding: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 12px;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.original-import {
+  align-self: flex-start;
+}
+@media (hover: none) {
+  .original-actions .split-tip {
+    display: none;
+  }
+}
+.original-view:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.original-view iframe {
+  border: 0;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  color-scheme: light;
+  background: white;
+}
+.original-bar {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+}
+.original-bar strong {
+  margin-right: auto;
+}
+.original-bar button,
+.original-bar .button {
+  min-height: 30px;
+  padding: 5px 8px;
+  font-size: 12px;
+  gap: 4px;
+}
+.original-bar svg.lucide {
+  width: 14px;
+  height: 14px;
+}
 .read-scroll {
   height: 100%;
   overflow: auto;
@@ -255,6 +306,10 @@
   font-size: 23px;
   letter-spacing: -0.4px;
   margin-top: -9px;
+  overflow-wrap: anywhere;
+}
+.statement .mono {
+  overflow-wrap: anywhere;
 }
 .workspace.paper .mobile-tools {
   display: none;
@@ -808,5 +863,18 @@
   }
   .workspace.focused.narrow-statement .reading-col {
     display: flex;
+  }
+}
+@media (max-width: 440px) {
+  .project-actions:has(> a) {
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+  .project-actions:has(> a) :is(button, .button, select) {
+    gap: 2px;
+    padding-inline: 3px;
+  }
+  .project-actions:has(> a) :is(.button, button:not(.sync-state)) svg {
+    display: none;
   }
 }

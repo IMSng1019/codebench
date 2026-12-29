@@ -36,6 +36,7 @@ import {
 } from './ui'
 import { newDraft, openPaperPractice, useSite } from './site'
 import { draftKind } from './practice'
+import { problemUrl } from './original'
 import { NewProblem } from './Bank'
 import { AttemptModal } from './Review'
 import {
@@ -442,7 +443,7 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
                 ))}
               </select>
               {entry && <CopyButton text={snapshot.files[entry]} label="复制代码" />}
-              {problem.url && <External url={problem.url}>打开原题</External>}
+              {problemUrl(problem) && <External url={problem.url}>打开原题</External>}
               {allowed && (
                 <button
                   className="ghost action-prepare"

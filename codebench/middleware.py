@@ -25,13 +25,16 @@ class Headers:
 
     def __call__(self, request):
         response = self.get_response(request)
-        if request.path.startswith("/api/") or request.path in ("/", "/index.html"):
+        app = request.path in ("/", "/index.html")
+        if request.path.startswith("/api/") or app:
             response["Cache-Control"] = "private, no-store, max-age=0"
+        frames = "https://www.luogu.com.cn/problem/" if app else "'none'"
         response["Content-Security-Policy"] = (
             "default-src 'self'; base-uri 'none'; object-src 'none'; "
             "script-src 'self'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: blob:; font-src 'self' data:; "
-            "connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; form-action 'self'"
+            "connect-src 'self'; worker-src 'self' blob:; "
+            f"frame-src {frames}; frame-ancestors 'none'; form-action 'self'"
         )
         response["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
         return response

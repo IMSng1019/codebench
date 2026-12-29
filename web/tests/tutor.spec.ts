@@ -66,6 +66,36 @@ async function openTeacher(page: Page, site: LocalSite) {
   return panel
 }
 
+test('显示外站原题不会让网页成为 AI 材料，题名需单独授权', async ({ page, fixture }) => {
+  const sent: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/tutor/send')) sent.push(r.url())
+  })
+  await page.route('https://www.luogu.com.cn/**', (route) =>
+    route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<p>测试网页中的题目和样例</p>' }),
+  )
+  await login(page, fixture)
+  await page.goto(fixture.url + '#/work/P8218')
+  await btn(page, '显示原题').click()
+  await expect(page.frameLocator('.reading iframe').getByText('测试网页中的题目和样例')).toBeVisible()
+  await btn(page, 'AI 老师').click()
+  const tutor = page.locator('.ai-teacher').first()
+  await tutor.getByLabel('向 AI 老师提问').fill('我还要提供哪些条件？')
+  await tutor.getByRole('button', { name: /^材料/ }).click()
+  const title = tutor.getByRole('checkbox', { name: '题名（不含原站网页）' })
+  await expect(title).not.toBeChecked()
+  await title.check()
+  const preview = page.waitForRequest((r) => r.url().endsWith('/api/tutor/preview'))
+  await btn(tutor, '预览发送内容').click()
+  const payload = (await preview).postDataJSON()
+  expect(payload.materials).toEqual([
+    { kind: 'statement', label: '题名（不含原站网页）', text: '求区间和' },
+  ])
+  await expect(tutor.locator('.ai-confirm')).toContainText('求区间和')
+  expect(JSON.stringify(payload)).not.toContain('测试网页中的题目和样例')
+  expect(sent).toEqual([])
+})
+
 test('五步讲题中的选择授权、单行预览、应用与撤销', async ({ page, fixture }, info) => {
   let dispatches = 0
   const external: string[] = []

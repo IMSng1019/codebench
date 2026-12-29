@@ -5,6 +5,7 @@ import {
   Bot,
   ClipboardPlus,
   FilePenLine,
+  Globe,
   Lightbulb,
   Maximize2,
   Minimize2,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react'
 import { api, post } from '../api'
 import { platform, StatementEditor } from '../Bank'
+import { problemUrl } from '../original'
 import { CheckQuestion, LessonBody, useLesson } from '../Courses'
 import { MarkButton, useCourseMarks } from '../CourseMarks'
 import { Notes, SolutionView } from '../Review'
@@ -257,6 +259,16 @@ export function Reading({
   const section = useRef<HTMLDivElement>(null)
   const local = p.platform === 'local'
   const allowed = !contest && !independent
+  const original = problemUrl(p)
+  const canEmbed =
+    allowed &&
+    original &&
+    p.platform === 'luogu' &&
+    new URL(original).origin !== location.origin &&
+    'credentialless' in HTMLIFrameElement.prototype
+  const [readingUrl, setReadingUrl] = useState('')
+  const showOriginal = canEmbed && readingUrl === original
+  const opener = useRef<HTMLButtonElement>(null)
   const courseId = lesson === '__all__' ? '' : lesson || p.lesson || p.skills?.[0] || ''
   useEffect(() => {
     if (lesson) {
@@ -273,7 +285,7 @@ export function Reading({
   const parts: Material[] = [
     {
       kind: 'statement',
-      label: '题面、输入输出与范围',
+      label: original && !p.revision ? '题名（不含原站网页）' : '题面、输入输出与范围',
       text: [p.title, p.statement, p.input, p.output, p.constraints].filter(Boolean).join('\n'),
     },
     ...p.samples.map((row) => ({
@@ -358,9 +370,36 @@ export function Reading({
         )}
       </div>
       <div className="read-bodies">
+        {showOriginal && (
+          <section className="original-view" hidden={tab !== 'question'} aria-label="原站网页">
+            <div className="original-bar row wrap tight">
+              <strong className="mono">洛谷 · {p.id}</strong>
+              <External url={original}>在原站看题</External>
+              <button
+                autoFocus
+                onClick={() => {
+                  setReadingUrl('')
+                  requestAnimationFrame(() => opener.current?.focus())
+                }}
+              >
+                <X /> 收起原题
+              </button>
+            </div>
+            {/* Only the remote site renders the page. A cross-origin load event
+                does not indicate success, so keep the direct link available. */}
+            <iframe
+              title={'洛谷原题 ' + p.id}
+              sandbox="allow-scripts allow-same-origin"
+              {...{ credentialless: true }}
+              allow="clipboard-read 'none'; clipboard-write 'none'; fullscreen 'none'"
+              referrerPolicy="no-referrer"
+              src={original}
+            />
+          </section>
+        )}
         <div
           className="read-scroll"
-          hidden={tab !== 'question'}
+          hidden={tab !== 'question' || !!showOriginal}
           ref={section}
           onMouseUp={() => select(window.getSelection()?.toString().trim().slice(0, 3000) || '')}
         >
@@ -370,10 +409,10 @@ export function Reading({
               {p.quiz && !contest && (
                 <small className="muted">推演题 · 约 {p.minutes} 分钟 · 选出答案就好，不用写代码</small>
               )}
-              {p.url && <small className="muted mono">{p.id}</small>}
+              {original && p.id !== p.title && <small className="muted mono">{p.id}</small>}
               {independent && <Badge tone="warn">独立检测</Badge>}
               {contest && <Badge tone="warn">限时训练</Badge>}
-              {allowed && !local && p.platform !== 'lab' && (
+              {allowed && !local && p.platform !== 'lab' && (!original || !!p.revision) && (
                 <button className="text push" onClick={() => startEdit().catch(fail)}>
                   <FilePenLine />
                   {p.revision ? '编辑题面' : '导入题面'}
@@ -381,21 +420,51 @@ export function Reading({
               )}
             </div>
             <h1>{p.title}</h1>
+            {original && (
+              <div className="original-actions stack">
+                <div className="row wrap">
+                  {canEmbed && (
+                    <button className="primary" ref={opener} onClick={() => setReadingUrl(original)}>
+                      <Globe /> 显示原题
+                    </button>
+                  )}
+                  <External url={original} primary={!canEmbed}>
+                    在原站看题
+                  </External>
+                </div>
+                <p className="muted">
+                  {canEmbed ? (
+                    '点击后在这里显示洛谷网页。若页面空白，或需登录、提交，请在原站操作。'
+                  ) : (
+                    <>
+                      原题将在新标签页打开。
+                      <span className="split-tip">浏览器支持分屏时，可右键上方链接，选择分屏打开。</span>
+                    </>
+                  )}
+                </p>
+                {!p.revision && allowed && (
+                  <p className="muted">本站不读取原站题面。要自测时，可把样例粘贴到「自定义输入」。</p>
+                )}
+              </div>
+            )}
             {selection && allowed && (
               <button className="link selection-ask" onClick={() => request({ selection })}>
                 <Bot />
                 问老师选中内容
               </button>
             )}
-            {p.statement ? (
-              <Markdown text={p.statement} />
-            ) : (
+            {p.statement && <Markdown text={p.statement} />}
+            {original && !p.revision && allowed && (
+              <button className="text original-import" onClick={() => startEdit().catch(fail)}>
+                <FilePenLine /> 粘贴题面或导入文件
+              </button>
+            )}
+            {!p.statement && !original && (
               <Empty>
-                {p.url
-                  ? '只保存了原题链接。你可以粘贴有权使用的题面和样例。'
+                {contest
+                  ? '本场未提供站内题面，请按比赛规则读题。'
                   : '直接写代码，或添加自己的题目描述与样例。'}
                 {allowed && <button onClick={() => startEdit().catch(fail)}>粘贴题面或导入文件</button>}
-                {p.url && <External url={p.url}>打开原题</External>}
               </Empty>
             )}
             {(
