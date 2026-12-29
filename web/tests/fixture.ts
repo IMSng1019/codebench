@@ -5,15 +5,16 @@ import { createInterface } from 'node:readline'
 import path from 'node:path'
 
 export type Site = { base: string; secret: string; advanceStudyDay: () => Promise<void> }
-export const test = baseTest.extend<{ site: Site }>({
-  site: async ({}, use) => {
+export const test = baseTest.extend<{ site: Site; withoutRunner: boolean }>({
+  withoutRunner: [false, { option: true }],
+  site: async ({ withoutRunner }, use) => {
     const cwd = path.resolve(process.cwd(), '..')
     const exe =
       process.env.CB_TEST_PYTHON ||
       path.join(cwd, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
     const proc = spawn(exe, ['-m', 'core.tests.browser_server'], {
       cwd,
-      env: { ...process.env, PYTHONUTF8: '1' },
+      env: { ...process.env, ...(withoutRunner ? { CB_E2E_RUNNER: '0' } : {}), PYTHONUTF8: '1' },
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'inherit'],
     })

@@ -105,6 +105,7 @@ export interface RunPanelProps {
   onResult?: (run: RunDetails) => void
   onStatus?: (status: RunStatus) => void
   onLesson?: (id: string) => void
+  onPaperPractice?: () => void
   onExpand?: () => void
 }
 export interface RunSummary {

@@ -80,6 +80,24 @@ class CourseProgress(TestCase):
             self.assertLessEqual(task["minutes"], minutes)
             self.assertNotIn("诊断", task["reason"])
 
+    def test_summary_has_real_practice_estimates_and_keeps_saved_choices_private(self):
+        from curriculum import PROBLEMS
+
+        catalog = self.client.get("/api/catalog").json()["lessons"]
+        for item in catalog:
+            problem = PROBLEMS[item["guided"]]
+            self.assertEqual(item["guidedMinutes"], problem["minutes"])
+            self.assertEqual(item["guidedKind"], problem["kind"])
+            self.assertNotIn("answer", item)
+        for key in ("library", "adjacent-pairs"):
+            send(self.client, "workspaces/open", ref=key)
+        drafts = self.state()["drafts"]
+        self.assertEqual(
+            {d["problemId"]: d["kind"] for d in drafts}, {"library": "code", "adjacent-pairs": "quiz"}
+        )
+        self.assertEqual(self.other.get("/api/workspaces").json()["items"], [])
+        self.assertTrue(all("answer" not in d for d in drafts))
+
     def test_marked_lesson_does_not_reappear_as_a_remedial_lesson(self):
         row = send(self.client, "workspaces/open", ref="first-ge").json()["snapshot"]
         send(self.client, "attempts/finish", cause="right", id=row["attempt"])

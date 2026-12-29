@@ -22,7 +22,7 @@ import {
 } from './ui'
 import { beginCheck, lessonName, newDraft, useSite } from './site'
 import type { Bank, ProblemMeta, Statement } from './types'
-import { matchesProblem, practiceLabels, practiceProgress, type BankView } from './practice'
+import { emptyBankView, matchesProblem, practiceLabels, practiceProgress, type BankView } from './practice'
 import './bank.css'
 
 type Source = 'local' | 'external' | 'private'
@@ -499,7 +499,9 @@ export function NewProblem({ close }: { close: () => void }) {
         )}
         {err && <Banner>{err}</Banner>}
         <p className="muted small">
-          仅识别原题身份，已有草稿会保留。题面需由你导入有权使用的内容，不读取站外登录信息。
+          {tab === 'private'
+            ? '接下来可以粘贴你有权使用的题面，保存后只有你能看到。'
+            : '同一道题会打开你原来的草稿。这里只保存原题链接，题面和样例可以稍后自己导入。'}
         </p>
         <button className="primary">
           {tab === 'private' ? '进入题面导入' : info ? '确认打开' : '核对题目'}
@@ -515,17 +517,8 @@ const sources: Record<Source, string> = { local: '站内练习', external: '拓�
 export function BankPage({ query }: { query?: string }) {
   const { catalog, dashboard, bankView } = useSite()
   const { data, error, refresh } = useData<Bank>('/problems')
-  const defaults: BankView = {
-    source: 'local',
-    query: '',
-    skill: '',
-    platform: '',
-    progress: '',
-    kind: '',
-    tags: false,
-  }
   const [view, setView] = useState<BankView>(() =>
-    query ? { ...defaults, skill: query } : (bankView.current ?? defaults),
+    query ? { ...emptyBankView, skill: query } : (bankView.current ?? emptyBankView),
   )
   const { source, query: q, skill, platform: filter, progress, kind, tags } = view
   const [show, toggle] = useState(false)
@@ -654,7 +647,7 @@ export function BankPage({ query }: { query?: string }) {
                     </button>
                   ),
               )}
-            <button className="link push" onClick={() => update({ ...defaults, source, tags })}>
+            <button className="link push" onClick={() => update({ ...emptyBankView, source, tags })}>
               清除筛选
             </button>
           </div>

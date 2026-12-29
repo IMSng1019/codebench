@@ -42,6 +42,8 @@ export type Skill = {
   intro: string
   keywords: string[]
   guided: string
+  guidedKind: 'code' | 'quiz'
+  guidedMinutes: number
   variants: string[]
   tools: string[]
   reading: { title: string; url: string }[]
@@ -148,7 +150,7 @@ export type ProjectState = {
 export type Draft = Pick<
   Snapshot,
   'workspace' | 'version' | 'language' | 'problemId' | 'slot' | 'contest'
-> & { title: string; updated: string }
+> & { title: string; updated: string; kind: 'code' | 'quiz' }
 export type Attempt = {
   id: number
   ref: string

@@ -279,6 +279,13 @@
   margin-top: 6px;
   font-size: 17px;
 }
+.lesson-body footer a.button,
+.lesson-body > .row button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
 .predict,
 .trace,
 .question,

@@ -1,4 +1,4 @@
-import type { Attempt, ProblemMeta } from './types'
+import type { Attempt, ProblemMeta, Draft } from './types'
 
 export type BankView = {
   source: 'local' | 'external' | 'private'
@@ -9,6 +9,25 @@ export type BankView = {
   progress: string
   tags: boolean
   focus?: string
+}
+
+export const emptyBankView: BankView = {
+  source: 'local',
+  query: '',
+  skill: '',
+  platform: '',
+  kind: '',
+  progress: '',
+  tags: false,
+}
+
+export function draftKind(item: Draft) {
+  if (item.contest) return '比赛草稿'
+  if (item.kind === 'quiz') return '推演题'
+  if (item.slot.startsWith('example-')) return '示例副本'
+  if (item.slot.startsWith('copy')) return '修订副本'
+  if (item.slot.startsWith('check-')) return '独立检测'
+  return '我的草稿'
 }
 
 export const practiceLabels = {

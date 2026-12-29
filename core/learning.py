@@ -260,7 +260,14 @@ def catalog(request):
         "reading",
     )
     return {
-        "lessons": [{k: item[k] for k in keys} for item in LESSONS.values()],
+        "lessons": [
+            {
+                **{k: item[k] for k in keys},
+                "guidedMinutes": PROBLEMS[item["guided"]]["minutes"],
+                "guidedKind": PROBLEMS[item["guided"]]["kind"],
+            }
+            for item in LESSONS.values()
+        ],
         "goals": roadmap.GOALS,
         "dimensions": roadmap.DIMENSIONS,
         "causes": roadmap.CAUSES,
@@ -295,6 +302,8 @@ def lesson(request):
         **obj,
         "quiz": {k: obj["quiz"][k] for k in ("question", "options")},
         "guidedTitle": example["title"],
+        "guidedMinutes": example["minutes"],
+        "guidedKind": example["kind"],
         "hasCode": bool(example["code"]),
         "completed": Evidence.objects.filter(user=user, key="lesson:" + ref).exists(),
         "progress": {k: v for k, v in item.detail.items() if k != "revision"},

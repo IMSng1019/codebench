@@ -526,6 +526,15 @@ export function RunPanel({ ref, ...props }: RunPanelProps & { ref?: Ref<RunPanel
             {error ||
               (!props.allowRun && props.allowRun !== undefined ? '当前模式已关闭自测。' : status.reason)}
           </span>
+          {!error && !allowed && status !== emptyStatus && !props.restricted && props.onPaperPractice && (
+            <button
+              className="r-link"
+              onClick={props.onPaperPractice}
+              title="保留当前草稿，打开不用运行代码的练习"
+            >
+              先做推演题
+            </button>
+          )}
           <button
             title="重新读取状态"
             aria-label="重新读取状态"

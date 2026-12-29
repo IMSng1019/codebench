@@ -4,6 +4,7 @@ import { go, work } from './ui'
 import type { Activity, Catalog, Dashboard, Task, User } from './types'
 import type { CourseView } from './learningPath'
 import type { BankView } from './practice'
+import { emptyBankView } from './practice'
 
 export const blankCatalog: Catalog = {
   lessons: [],
@@ -29,6 +30,10 @@ export type SiteData = {
 export const Site = createContext<SiteData | null>(null)
 export function useSite() {
   return useContext(Site)!
+}
+export function openPaperPractice(bankView: SiteData['bankView']) {
+  bankView.current = { ...emptyBankView, kind: 'quiz' }
+  go('bank')
 }
 export async function flushLessons(saves: SiteData['lessonSaves']) {
   await Promise.all([...saves].map((save) => save()))

@@ -222,6 +222,16 @@
   width: 15px;
   height: 15px;
 }
+.time-plan {
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin-block: 6px;
+}
+.time-plan strong {
+  color: var(--accent);
+  white-space: nowrap;
+}
 .draft-section .draft-item,
 .shortcut-card > button {
   display: flex;
@@ -411,7 +421,7 @@ progress::-webkit-progress-value {
     padding: 8px 0;
   }
   .journey-step small,
-  .draft-item small:first-of-type {
+  .draft-item small {
     display: none;
   }
   .current-controls .row {

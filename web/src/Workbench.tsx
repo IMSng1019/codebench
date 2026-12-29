@@ -34,7 +34,8 @@ import {
   useData,
   work,
 } from './ui'
-import { newDraft, useSite } from './site'
+import { newDraft, openPaperPractice, useSite } from './site'
+import { draftKind } from './practice'
 import { NewProblem } from './Bank'
 import { AttemptModal } from './Review'
 import {
@@ -93,16 +94,8 @@ export function Desk() {
                 <div className="grow truncate">
                   <strong>{item.title}</strong>
                   <div className="muted small">
-                    {item.contest
-                      ? '比赛草稿'
-                      : item.slot.startsWith('check')
-                        ? '独立检测'
-                        : item.slot.startsWith('example')
-                          ? '教学副本'
-                          : item.slot.startsWith('copy')
-                            ? '修订副本'
-                            : '个人草稿'}{' '}
-                    · {runLanguages[item.language]} · v{item.version}
+                    {draftKind(item)}
+                    {item.kind !== 'quiz' && ' · ' + runLanguages[item.language] + ' · v' + item.version}
                   </div>
                 </div>
                 <small className="muted">{dateTime(item.updated)}</small>
@@ -194,7 +187,7 @@ const emptyStatus: RunStatus = {
 }
 function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
   const c = useProject(first)
-  const { user, preferences, activity, reload } = useSite()
+  const { user, preferences, activity, reload, bankView } = useSite()
   const { problem, snapshot, independent, contest, rules, experiment } = c.data
   const quiz = !!problem.quiz && !contest
   const [paper, paperMode] = useState(quiz && !extra?.startsWith('run-') && !extra?.startsWith('snapshot-'))
@@ -631,6 +624,9 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
                   onResult={completed}
                   onStatus={report}
                   onLesson={see}
+                  onPaperPractice={
+                    allowed && !quiz ? () => after(() => openPaperPractice(bankView)) : undefined
+                  }
                   onExpand={expand}
                 />
               </div>

@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { lazy, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
+  Brain,
   BookMarked,
   Check,
   ChevronRight,
@@ -22,11 +23,14 @@ import {
 } from 'lucide-react'
 import { Contours } from './Auth'
 import { Badge, dateTime, Empty, fail, flash, go, Modal, study, useData, work } from './ui'
-import { beginCheck, launch, newDraft, plan, resolveTitle, useSite } from './site'
+import { beginCheck, launch, newDraft, openPaperPractice, plan, resolveTitle, useSite } from './site'
+import { draftKind } from './practice'
 import { useCourseMarks } from './CourseMarks'
 import { adjacentLessons } from './learningPath'
 import type { Dashboard, Task } from './types'
 import './today.css'
+
+const AddProblem = lazy(() => import('./Bank').then((module) => ({ default: module.NewProblem })))
 
 function Journey({ task }: { task: Task }) {
   const { catalog, dashboard } = useSite()
@@ -49,14 +53,14 @@ function Journey({ task }: { task: Task }) {
           {
             icon: BookMarked,
             label: '看个例子',
-            hint: '边读边算',
+            hint: '边读边算 · ' + course.minutes + ' 分钟',
             action: () => study(course.id),
             done: progress.checked,
           },
           {
             icon: CodeXml,
             label: '跟着练习',
-            hint: '随时可看提示',
+            hint: (course.guidedKind === 'quiz' ? '推演' : '编程') + ' · ' + course.guidedMinutes + ' 分钟',
             action: () => work(course.guided),
             done: d.records.some((r) => r.ref === course.guided && r.verified),
           },
@@ -83,10 +87,11 @@ function Journey({ task }: { task: Task }) {
 }
 
 export function Today() {
-  const { user, dashboard, catalog, preferences, reload } = useSite()
+  const { user, dashboard, catalog, preferences, reload, bankView } = useSite()
   const actions = useCourseMarks()
   const [skip, setSkip] = useState<string[]>([])
   const [custom, toggle] = useState(false)
+  const [adding, add] = useState(false)
   const [detail, setDetail] = useState(false)
   const alt = useData<Dashboard>(
     skip.length
@@ -96,6 +101,7 @@ export function Today() {
       : null,
   )
   const d = dashboard!
+  const changing = skip.length > 0 && !alt.data && !alt.error
   const tasks = alt.data?.tasks || d.tasks
   const task = tasks[0]
   const lesson =
@@ -120,7 +126,9 @@ export function Today() {
       : undefined
   const continueLast = () => {
     if (d.lastKind === 'lesson') return study(readNext?.id || d.lastRef)
-    const draft = d.drafts.find((t) => t.problemId === d.lastRef)
+    const draft = d.drafts.find(
+      (t) => t.problemId === d.lastRef && !t.contest && !t.slot.startsWith('example'),
+    )
     if (draft) return go('work', 'w' + draft.workspace)
     work(d.lastRef)
   }
@@ -176,8 +184,14 @@ export function Today() {
       <div className="today-grid">
         <div className="today-left">
           {actions.notice}
+          {alt.error && (
+            <div className="between wrap" role="alert">
+              {alt.error}
+              <button onClick={() => setSkip([])}>回到原推荐</button>
+            </div>
+          )}
           {task ? (
-            <div className="card current-card">
+            <div className="card current-card" aria-busy={changing}>
               <div className="current-hero">
                 <Contours compact />
                 <div className="focus-copy">
@@ -189,11 +203,15 @@ export function Today() {
                   <h2>{task.title}</h2>
                   <p>{task.reason}</p>
                   <div className="row wrap hero-actions">
-                    <button onClick={next}>
+                    <button disabled={changing} onClick={next}>
                       {primaryLabel}
                       <ArrowRight />
                     </button>
-                    <button className="next-alt" onClick={() => setSkip([...skip, task.ref])}>
+                    <button
+                      className="next-alt"
+                      disabled={changing}
+                      onClick={() => setSkip([...skip, task.ref])}
+                    >
                       <Shuffle />
                       换一项
                     </button>
@@ -201,7 +219,7 @@ export function Today() {
                       <button
                         className="next-alt"
                         title={'将「' + checklistItem.title + '」标为已完成，不改变练习成绩'}
-                        disabled={actions.pending}
+                        disabled={actions.pending || changing}
                         onClick={async () => {
                           if (await actions.mark([checklistItem.id], true)) setSkip([])
                         }}
@@ -220,6 +238,12 @@ export function Today() {
                     为什么推荐这项 <ChevronRight />
                   </button>
                   <div className="row">
+                    {skip.length > 0 && (
+                      <button className="text" onClick={() => setSkip(skip.slice(0, -1))}>
+                        <RotateCcw />
+                        上一项
+                      </button>
+                    )}
                     <button
                       className="text"
                       onClick={() =>
@@ -276,7 +300,7 @@ export function Today() {
           )}
           <section className="card draft-section">
             <div className="section-head">
-              <h2>最近的草稿</h2>
+              <h2>最近的练习</h2>
               <button className="link" onClick={() => go('work')}>
                 工作台 <ArrowUpRight />
               </button>
@@ -292,14 +316,17 @@ export function Today() {
                     <FileCode2 />
                   </span>
                   <span className="grow truncate">{item.title}</span>
-                  <small>
-                    {item.language === 'python3'
-                      ? 'Python 3'
-                      : item.language === 'cpp17'
-                        ? 'GNU++17'
-                        : 'GNU++20'}
-                  </small>
-                  <small>{dateTime(item.updated)}</small>
+                  <Badge tone={item.slot.startsWith('example') ? 'warn' : ''}>{draftKind(item)}</Badge>
+                  {item.kind !== 'quiz' && (
+                    <small>
+                      {item.language === 'python3'
+                        ? 'Python 3'
+                        : item.language === 'cpp17'
+                          ? 'GNU++17'
+                          : 'GNU++20'}
+                    </small>
+                  )}
+                  <small className="draft-date">{dateTime(item.updated)}</small>
                   <ChevronRight />
                 </button>
               ))
@@ -308,7 +335,7 @@ export function Today() {
                 <span className="tile-symbol">
                   <FileCode2 />
                 </span>
-                <p>写下第一行代码后，可以在这里继续练习。</p>
+                <p>打开过的题和草稿都会留在这里。</p>
                 <button className="push" onClick={() => newDraft().catch(fail)}>
                   <Plus />
                   新建草稿
@@ -375,6 +402,15 @@ export function Today() {
                 <ChevronRight />
               </button>
             )}
+            <button onClick={() => openPaperPractice(bankView)}>
+              <span className="tile-symbol">
+                <Brain />
+              </span>
+              <span className="grow">
+                推演热身<small>用纸笔想一想，不用写代码</small>
+              </span>
+              <ChevronRight />
+            </button>
             <button onClick={() => go('review')}>
               <span className="tile-symbol amber">
                 <RotateCcw />
@@ -385,12 +421,12 @@ export function Today() {
               </span>
               <ChevronRight />
             </button>
-            <button onClick={() => go('bank')}>
+            <button onClick={() => add(true)}>
               <span className="tile-symbol blue">
                 <Layers3 />
               </span>
               <span className="grow">
-                从题号开始<small>站内练习、原题链接或导入</small>
+                从题号开始<small>输入题号、粘贴链接或导入题面</small>
               </span>
               <ChevronRight />
             </button>
@@ -406,6 +442,7 @@ export function Today() {
           </section>
         </aside>
       </div>
+      {adding && <AddProblem close={() => add(false)} />}
       {custom && (
         <Modal title="自定义练习时间" onClose={() => toggle(false)}>
           <form
@@ -435,7 +472,37 @@ export function Today() {
         <Modal title="为什么推荐这项" onClose={() => setDetail(false)}>
           <div className="stack">
             <h3>{task.title}</h3>
-            <p>{task.reason}</p>
+            {lesson ? (
+              <div className="stack tight">
+                <p>
+                  这次你有 {user.minutes} 分钟。
+                  {lesson.minutes + lesson.guidedMinutes <= user.minutes
+                    ? '可以先看例子，再用一道题试试。'
+                    : lesson.minutes <= user.minutes
+                      ? '先看例子就够了，练习可以下次再做。'
+                      : '先做开头的手算，想到哪里就记到哪里。'}
+                </p>
+                <div className="time-plan stack tight">
+                  <div className="between">
+                    <span>讲解和手算</span>
+                    <strong>{lesson.minutes} 分钟</strong>
+                  </div>
+                  <div className="between">
+                    <span>{d.problemNames[lesson.guided]}</span>
+                    <strong>{lesson.guidedMinutes} 分钟</strong>
+                  </div>
+                  {user.minutes >= lesson.minutes + lesson.guidedMinutes + 5 && (
+                    <div className="between">
+                      <span>回顾思路</span>
+                      <strong>5 分钟</strong>
+                    </div>
+                  )}
+                </div>
+                <p>{task.reason}</p>
+              </div>
+            ) : (
+              <p>{task.reason}</p>
+            )}
             {task.change && <p>{task.change}</p>}
             <p className="muted">{task.condition}</p>
             {task.evidence && <button onClick={() => go('review', task.evidence!)}>回顾这次练习</button>}

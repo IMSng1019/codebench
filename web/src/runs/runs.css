@@ -313,6 +313,11 @@
   padding: 2px 4px;
   min-height: 19px;
 }
+.cb-runs .r-alert button.r-link {
+  color: var(--accent);
+  min-height: 26px;
+  white-space: nowrap;
+}
 .r-empty {
   justify-content: center;
   min-height: 80px;

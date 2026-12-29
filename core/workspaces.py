@@ -241,6 +241,7 @@ def restore_recent(user, limit=24):
             "slot": w.slot,
             "language": w.language,
             "title": PROBLEMS.get(w.problem_id, {}).get("title", names.get(w.problem_id, w.problem_id)),
+            "kind": PROBLEMS.get(w.problem_id, {}).get("kind", "code"),
             "version": w.head,
             "updated": w.updated_at,
             "contest": w.contest_id,
