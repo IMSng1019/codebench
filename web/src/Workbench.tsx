@@ -205,6 +205,7 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
   const [add, create] = useState(false)
   const [tabs, setTabs] = useState<Draft[]>([])
   const [result, setResult] = useState<RunDetails>()
+  const [answered, recordQuiz] = useState(!!first.quizResponse?.correct)
   const [compare, historyOpen] = useState<Snapshot>()
   const board = useRef<HTMLDivElement>(null),
     test = useRef<HTMLDivElement>(null)
@@ -247,6 +248,7 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
   }, [contest, problem.id])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault()
         c.save(true).catch(fail)
@@ -346,11 +348,12 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
   }
   const visibleLang = [...new Set([...status.languages, snapshot.language])]
   const entry = snapshot.targets.find((t) => t.role === 'main')?.entry
-  const passed =
-    c.sync === 'synced' &&
-    (result
-      ? result.verdict === 'PASS' && result.snapshot === snapshot.id
-      : c.data.verified && first.snapshot.id === snapshot.id)
+  const passed = quiz
+    ? answered
+    : c.sync === 'synced' &&
+      (result
+        ? result.verdict === 'PASS' && result.snapshot === snapshot.id
+        : c.data.verified && first.snapshot.id === snapshot.id)
   const localNotice = !!(c.sync === 'offline' || c.sync === 'conflict' || c.sync === 'rejected')
   return (
     <div
@@ -532,6 +535,7 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
             lesson={lesson}
             see={see}
             complete={() => complete(true)}
+            onQuiz={recordQuiz}
             assistance={() => confirm(true)}
             expand={expand}
             openAfterSave={openAfterSave}

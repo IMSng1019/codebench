@@ -41,6 +41,7 @@ test('直接完成、跨设备重开和同时编辑，保留手算记录和真�
     await expect(btn(page, '取消完成')).toBeVisible()
     await other.goto(site.base + '#/map/prefix')
     await expect(other.locator('.skill-inspect')).toContainText('课程已完成')
+    await expect(other.locator('.map-node.chosen')).toHaveClass(/\bok\b/)
     await expect(other.locator('.skill-inspect')).not.toContainText('已掌握 · 自评')
     await btn(page, '取消完成').click()
     await expect(btn(page, '标为已完成')).toBeVisible()

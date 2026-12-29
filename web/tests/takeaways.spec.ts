@@ -1,5 +1,22 @@
 import { btn, test, expect, signIn, shot } from './fixture'
 
+test('选中课堂原句能摘录到个人笔记，关闭弹窗后不误带进下一条', async ({ page, site }) => {
+  await signIn(page, site)
+  await page.goto(site.base + '#/lesson/prefix')
+  const intro = page.locator('.lesson-body header p')
+  await expect(intro).toContainText('图书馆')
+  await intro.selectText()
+  await intro.dispatchEvent('mouseup')
+  await btn(page, '记下选段').click()
+  const note = page.getByLabel('课程笔记正文')
+  await expect(note).toHaveValue(/> 图书馆/)
+  await btn(page, '保存笔记').click()
+  await expect(page.locator('.lesson-note')).toContainText('图书馆')
+  await btn(page, '关闭').click()
+  await btn(page, '课程笔记').click()
+  await expect(note).toHaveValue('')
+})
+
 test('用自己的话记下本课要点，可从手册回课，收藏和练习进度互不影响', async ({ page, site }) => {
   await signIn(page, site)
   await btn(page, '课程与技巧').click()

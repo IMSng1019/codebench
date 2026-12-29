@@ -158,7 +158,7 @@ export function FinishForm({
     }
   }
   return (
-    <div className="stack finish-form">
+    <div className="stack finish-form" inert={busy}>
       <div className="row wrap">
         <Badge tone={row.verified ? 'ok' : 'warn'}>
           {row.verified
@@ -854,7 +854,13 @@ export function Notes({ problem, snapshot }: { problem?: Problem; snapshot?: num
     try {
       const item =
         stale && !remove
-          ? { ...active, id: undefined, version: undefined, title: active.title.slice(0, 174) + ' · 副本' }
+          ? {
+              ...active,
+              category: active.category === 'bookmark' ? 'note' : active.category,
+              id: undefined,
+              version: undefined,
+              title: active.title.slice(0, 174) + ' · 副本',
+            }
           : active
       await post('/notebook', { ...item, delete: remove })
       edit(undefined)
@@ -909,7 +915,17 @@ export function Notes({ problem, snapshot }: { problem?: Problem; snapshot?: num
         </button>
       </div>
       {active ? (
-        <div className="stack" inert={busy}>
+        <div
+          className="stack"
+          inert={busy}
+          onKeyDown={(event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+              event.preventDefault()
+              event.stopPropagation()
+              if (!event.nativeEvent.isComposing && !stale && active.title.trim()) void write()
+            }
+          }}
+        >
           {err && <Banner>{err}</Banner>}
           {noteDrafts.has(key) && (
             <div className="draft-hint small">草稿暂存在这个标签页，保存后才能在其他设备看到。</div>
@@ -985,7 +1001,12 @@ export function Notes({ problem, snapshot }: { problem?: Problem; snapshot?: num
             onChange={(e) => edit({ ...active, body: e.target.value })}
           />
           <div className="row wrap">
-            <button className="primary" disabled={!active.title.trim() || busy} onClick={() => write()}>
+            <button
+              className="primary"
+              title="保存笔记 · Ctrl+S"
+              disabled={!active.title.trim() || busy}
+              onClick={() => write()}
+            >
               {stale ? '另存为副本' : '保存'}
             </button>
             <button

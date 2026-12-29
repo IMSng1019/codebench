@@ -86,6 +86,13 @@ export function LessonNotes({ item, quote, close }: { item: Lesson; quote: strin
             aria-label="课程笔记正文"
             maxLength={200000}
             disabled={sending}
+            onKeyDown={(event) => {
+              if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+                event.preventDefault()
+                event.stopPropagation()
+                if (!event.nativeEvent.isComposing && dirty && !conflict && !discard) void save()
+              }
+            }}
             placeholder="用自己的话写就好，哪怕只有一句。"
             value={body}
             onChange={(e) => {

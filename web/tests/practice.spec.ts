@@ -65,6 +65,7 @@ test('推演题先做选择，答完可以重看理由，按需打开代码区�
   await practice(page).getByRole('button').filter({ hasText: /^B/ }).click()
   await btn(page, '检查答案').click()
   await expect(practice(page)).toContainText('回答正确')
+  await expect(page.locator('.finish-action svg')).toHaveCount(1)
   await page.reload()
   await expect(practice(page)).toContainText('回答正确')
   await shot(page, 'study-paper')

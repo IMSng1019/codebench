@@ -278,18 +278,26 @@ function Graph({
                   key={node.id}
                   aria-current={selected === node.id ? 'step' : undefined}
                   className={
-                    'map-node ' + statusTone(state.status) + (selected === node.id ? ' chosen' : '')
+                    'map-node ' +
+                    (state.lessonDone ? 'ok' : statusTone(state.status)) +
+                    (selected === node.id ? ' chosen' : '')
                   }
                   style={{ top: p.y, left: p.x }}
                   onClick={() => choose(node.id)}
                 >
                   <span className="node-check">
-                    <StatusDot status={state.status} />
+                    {state.lessonDone ? <CheckCircle2 /> : <StatusDot status={state.status} />}
                   </span>
                   <span>
                     <strong>{node.title}</strong>
                     <small>
-                      {state.due ? '该复习了' : state.marked ? '课程已完成' : state.status}
+                      {state.due
+                        ? '该复习了'
+                        : state.marked
+                          ? '课程已完成'
+                          : state.lessonDone && state.checked && state.status === '学习中'
+                            ? '小测已通过'
+                            : state.status}
                       {state.marked
                         ? ' · 手动'
                         : state.manual

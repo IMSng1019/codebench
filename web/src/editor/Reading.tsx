@@ -40,6 +40,7 @@ export type ReadProps = {
   lesson: string
   see: (id: string) => void
   complete: () => void
+  onQuiz: (correct: boolean) => void
   assistance: () => void
   expand: () => void
   openAfterSave: (id: string, extra?: string) => void
@@ -237,6 +238,7 @@ export function Reading({
   lesson,
   see,
   complete,
+  onQuiz,
   assistance,
   expand,
   openAfterSave,
@@ -419,6 +421,7 @@ export function Reading({
                 attempt={s.attempt}
                 independent={independent}
                 finish={complete}
+                onAnswer={(answer) => onQuiz(answer.correct)}
               />
             )}
             <Samples list={p.samples} add={cases} />

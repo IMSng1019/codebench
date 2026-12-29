@@ -1,5 +1,17 @@
 import { btn, expect, signIn, test } from './fixture'
 
+test('工作台笔记想用 Ctrl+S 保存时，只提交笔记内容', async ({ page, site }) => {
+  await signIn(page, site)
+  await page.goto(site.base + '#/work/library')
+  await btn(page, '笔记').click()
+  await btn(page, '新建').click()
+  const input = page.getByLabel('手册正文')
+  await input.fill('手记快捷键')
+  await input.press('Control+s')
+  await expect(page.locator('.note-entry')).toContainText('手记快捷键')
+  await expect(page.locator('.sync-state')).toContainText('v1')
+})
+
 test('工作台的笔记草稿切回题面、切题和返回都保留，换题不串内容', async ({ page, site }) => {
   await signIn(page, site)
   await page.goto(site.base + '#/work/library')
