@@ -1,4 +1,25 @@
-# 首版验收证据
+# CodeBench 验收证据
+
+## 0.2.0-rc.2 · 日常学习体验
+
+2026 年 12 月 29 日，Windows，Python 3.13.15、Node 22.18.0、npm 10.9.3、Edge。课程说明和日常操作见[图文指南](STUDY.md)，实际改动见[七步前后对照](USABILITY.md)。所有用户、凭证和课程作答均为专用验收数据。
+
+| 检查 | 结果和复查入口 |
+| --- | --- |
+| Django | 开发库执行 `manage.py migrate --noinput`，本次未改变表结构。`manage.py check`、`makemigrations --check --dry-run` 通过。`manage.py test --noinput` 发现 298 项，268 项常规通过，30 项按设计分开执行 |
+| 前端 | 在 web 目录用项目缓存 `npm ci --offline --cache ../.cache/npm --no-audit --no-fund` 重新安装 176 个包。`npm test` 16 项通过。严格类型、Prettier、生产构建、Ruff 检查与格式通过。入口约 90 KiB gzip，按需加载的 Monaco 约 1 MiB，构建仍会提示大分包 |
+| 隔离执行 | 空闲 Linux Docker 测试虚拟机，cgroup v2、seccomp、固定来源镜像和新签发的测试证书。按[独立测试要求](RUNNER_TESTS.md) 用临时注册表单独跑 23 个节点和 7 个双向证书传输场景。没有在 Web 进程或宿主机执行提交程序 |
+| 教材 | `python -X utf8 -m curriculum` 与断网教材容器摘要一致。54 节第 2 版课程、108 个开场和回想问题、170 道练习、28 个原题索引。124 个程序共 1,860 组校验全部通过，详见[覆盖表](COURSE_COVERAGE.md) |
+| 个人进度 | [课程清单](../core/tests/test_course_progress.py)、[归档](../core/tests/test_archive.py)、[复盘争写](../core/tests/test_review_edits.py)、[手算争写](../core/tests/test_lesson_drafts.py) 与[推演题](../core/tests/test_paper_practice.py) 检查并发、回读、身份、独立检测与撤销。手工标记不创建题目尝试、讲解曝光、通过记录或经验 |
+| 页面 | [版面回归](../web/tests/layout.spec.ts) 实际访问 12 个页面，覆盖 1366×768、1720×950、390×844 和 320×720。逐节翻过全部课程、展开推演表，逐题打开所有推演题。另有主题切换、键盘操作和跨设备恢复测试。这是浏览器调整视口的结果，未覆盖实体手机或读屏器 |
+| 浏览器全量 | `npm run e2e` 使用专用隔离节点并启用选装测试，Edge 68/68 通过，用时 9.0 分钟。首轮 66/68，更新两条依赖旧文字的断言，分别要求「可用时间」组内的精确分钟选项、复盘标签为「提示后完成」且包含「已采纳修正」。再次运行全部场景通过 |
+| 依赖 | npm audit 报告 0。发布锁的 pip-audit 报告 1 条 Pillow 公告，修复版供应状态见[安全记录](SECURITY.md)。保留告警，不作通过处理 |
+
+浏览器验收依照本文末的临时节点设置。额外设置 `CB_CAPTURE=review` 和 `CB_TUTOR_SCREENSHOTS=review` 可把当前运行的截图写入忽略目录 `.cache/learning-walkthrough/final`，复核后再选择性纳入文档。模型只在测试进程替换上游，不使用真实密钥。外部 OJ 请求测试在浏览器侧拦截。没有向公网发布。
+
+这一轮实际画面包括[学习地图](screenshots/study-map.png)、[隔天重练后的成长页](screenshots/study-recall-growth.png)、[前缀和双栏编程](screenshots/study-workspace.png)、[五步讲题与差异预览](screenshots/study-teacher.png)、[多程序对拍发现差异](screenshots/study-stress.png)和[同一输入修正前后重放](screenshots/study-replay.png)。跨日训练的日期由临时服务推进一天，讲题截图明确标注为协议测试模型。
+
+## 0.2.0-rc.1 · 历史记录
 
 环境为 Windows、Python 3.13、Node.js 22、Edge、Linux amd64 Docker 虚拟机。验收时间为上海 2026-12-28。每次浏览器测试从临时数据库开始，测试用户和密钥不进入发布镜像。教师上游使用测试进程内明确标注的协议替身。编译、对拍、诊断、保存、权限与额度测试走真实代码。
 

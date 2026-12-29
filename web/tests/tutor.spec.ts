@@ -9,8 +9,10 @@ import { expect, test as base, type Page } from '@playwright/test'
 type LocalSite = { url: string; username: string; password: string }
 
 async function evidence(page: Page, name: string) {
-  if (process.env.CB_TUTOR_SCREENSHOTS === '1') {
-    const path = resolve(process.cwd(), '..', 'docs', 'screenshots', 'teacher-' + name + '.png')
+  const capture = process.env.CB_TUTOR_SCREENSHOTS
+  if (capture === '1' || capture === 'review') {
+    const folder = capture === 'review' ? '.cache/learning-walkthrough/final' : 'docs/screenshots'
+    const path = resolve(process.cwd(), '..', folder, 'teacher-' + name + '.png')
     await page.screenshot({ path, animations: 'disabled' })
   }
 }
@@ -341,7 +343,8 @@ test('真实失败用例经预览授权，五步讲解后只在副本复测', as
   await page.locator('.finish-action').click()
   await expect(page.getByRole('dialog')).toContainText('已采纳修正')
   await btn(page, '保存复盘').click()
-  await expect(page.locator('.record-card')).toContainText('有提示完成')
+  await expect(page.locator('.record-card .badge').first()).toHaveText('提示后完成')
+  await expect(page.locator('.record-card')).toContainText('已采纳修正')
   await page.goto(fixture.url + '#/growth')
   await expect(page.locator('.level-card')).toContainText('0 XP')
 })

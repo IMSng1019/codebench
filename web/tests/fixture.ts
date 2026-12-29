@@ -53,14 +53,16 @@ export async function signIn(page: Page, site: Site, name = 'lin', secret = site
   await expect(page.locator('.today-grid')).toBeVisible()
 }
 export async function shot(page: Page, name: string, fullPage = false) {
-  if (process.env.CB_CAPTURE !== '1') return
+  const capture = process.env.CB_CAPTURE
+  if (capture !== '1' && capture !== 'review') return
+  const folder = capture === 'review' ? '../.cache/learning-walkthrough/final/' : '../docs/screenshots/'
   const transient = page.locator('.flash button')
   if (await transient.isVisible()) {
     if (await page.locator('dialog[open]').count()) await expect(transient).toBeHidden()
     else await transient.click({ timeout: 1500 }).catch(() => {})
   }
   await page.evaluate(() => document.fonts.ready)
-  await page.screenshot({ path: '../docs/screenshots/' + name + '.png', fullPage, animations: 'disabled' })
+  await page.screenshot({ path: folder + name + '.png', fullPage, animations: 'disabled' })
 }
 export async function enterCode(page: Page, body: string) {
   const editor = page.locator('.monaco-editor').first()

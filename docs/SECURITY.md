@@ -27,7 +27,7 @@
 
 ## 仍需跟进
 
-1. **Python 依赖公告**。2026-12-28 对 [部署锁](../deploy/linux-amd64.lock) 使用 pip-audit。Pillow 13.0.0 有一条 [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)（CVE-2026-137940）。核验时公告未列出已修复版本。公告所述 ImageMath 整数除法和取模不在本站处理路径中。生产模块没有导入 ImageMath，上传端拒绝 TIFF，恢复端只验证重新编码的 PNG。这是使用面隔离，前述依赖告警仍然存在。升级后更新版本与 wheel 哈希，重跑图片、归档与部署验收。不要用忽略选项消除告警。
+1. **Python 依赖公告**。2026-12-29 对 [部署锁](../deploy/linux-amd64.lock) 运行 pip-audit，仍报告 Pillow 13.0.0 的 CVE-2026-137940。[Pillow 维护者公告](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) 指明 13.1.0 为修复版本。核对 [PyPI](https://pypi.org/project/pillow/) 并执行 `pip index versions Pillow` 时可用的最新正式版仍为 13.0.0，因此本包保留告警。当前生产模块未导入受影响的 ImageMath，上传端只接受 PNG、JPEG、WebP，归档恢复只读取 PNG。等修复版正式发布后更新依赖锁和 wheel 哈希，重跑图片、归档与部署验收。
 2. **域名 HSTS**。默认仅对本站域名生效，保留 Django security.W005、W021 提示。未授权把所有子域或浏览器预载列表纳入此策略。真实域名确定后复核。
 3. **隔离及证书**。本机使用本地 Linux Docker 虚拟机和测试证书。正式环境需要专用 Linux VM、限制内网入口、证书轮换计划、资源监控和长期存储策略。不得把部署标志本身视作隔离证明。自托管端要求运行前检查，容器共享内核风险不能仅靠测试消除。
 4. **模型隐私**。只在真实服务、域名、配额和对外数据政策确定后开通。撤销今后的上下文使用不等同于删除服务商已收到的数据。费用需在服务商侧另设限制。本站不做金额保证。

@@ -74,14 +74,16 @@ docker compose --profile runner ps
 
 ## 生成交付包
 
-完整源码仓库可在本机打包已构建且经过验证的 Web 与代理镜像。镜像标签须与 web/package.json 中的版本一致，不得导出容器快照、用户数据卷、TLS 证书或 .env。用下列命令导出已经核对过的 0.2.0-rc.1 标签，生成的 ZIP 包和独立校验文件位于 releases/。发布工具还会校验两张镜像的架构、用户和敏感环境变量，并逐文件回读核对摘要。
+完整源码仓库可在本机打包已构建且经过验证的 Web 与代理镜像。镜像标签须与 web/package.json 中的版本一致，不得导出容器快照、用户数据卷、TLS 证书或 .env。下面以 0.2.0-rc.2 为例，生成的 ZIP 包和独立校验文件位于 releases/。发布工具还会校验两张镜像的架构、用户和敏感环境变量，并逐文件回读核对摘要。
 
 ```sh
-docker image save --output .cache/codebench-rc-images.tar codebench-web:0.2.0-rc.1 codebench-proxy:0.2.0-rc.1
-python deploy/bundle.py .cache/codebench-rc-images.tar
+docker image save --output .cache/codebench-rc2-images.tar codebench-web:0.2.0-rc.2 codebench-proxy:0.2.0-rc.2
+python deploy/bundle.py .cache/codebench-rc2-images.tar
 ```
 
 若当前构建使用 :local 标签，先分别核对对应镜像 ID、测试与构建记录，再为其添加独立版本标签。前端依赖的许可保存在发布静态资源 THIRD_PARTY_NOTICES.txt，Caddy 的许可在代理镜像和交付包中各一份。
+
+仅在一次性 localhost 测试项目运行成品核验。先用 `deploy/test_release.py` 写入测试资料和手算，再用 `deploy/verify_browser.cjs` 通过已核验的临时证书访问发行版，完成标记和推演测试。最后重启项目，用 `deploy/test_release.py --read-back` 读回手算、代码、附件、课程标记和复盘。如果演练从 rc.1 升级，首次写入可在旧版本完成，浏览器验收和回读在新版执行。勿将这些检查指向已有用户的站点。
 
 ## 5. 一致备份
 

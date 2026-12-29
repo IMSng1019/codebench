@@ -78,6 +78,17 @@ def verify():
     assert not request("/api/runs/status")["available"]
     ref = "P8218"
     if not read:
+        # Compatible with rc.1 so an upgrade rehearsal can seed the old reader first.
+        lesson = request("/api/lesson", {"ref": "prefix"})
+        request(
+            "/api/lesson/step",
+            {
+                "ref": "prefix",
+                "step": 1,
+                "prediction": "7 本",
+                "revision": lesson.get("progressRevision", 0),
+            },
+        )
         request("/api/problems/create", {"rawId": ref})
         image = request(
             "/api/images",
@@ -131,10 +142,17 @@ def verify():
     assert restored["files"]["common.hpp"] == "#pragma once"
     assert restored["cases"][0]["expected"] == "1"
     assert any(r["reflection"] == "先核对范围" for r in request("/api/dashboard")["records"])
+    restored_lesson = request("/api/lesson", {"ref": "prefix", "remember": False})
+    assert restored_lesson["progress"]["prediction"] == "7 本"
+    assert restored_lesson["progress"]["step"] == 1
+    if read and "intro" in restored_lesson:
+        skill = request("/api/dashboard?compact=1")["skills"]["prefix"]
+        assert skill["lessonDone"] and skill["marked"]
+        assert not (skill["checked"] or skill["mastered"] or skill["independent"])
     request("/api/auth/logout", {})
     request("/api/notebook", expected=401)
     print(
-        "HTTPS verified: CA, redirect, CSRF, login cookie, catalog, offline runner, project, image, statement, notes, attempt, logout."
+        "HTTPS verified: CA, redirect, CSRF, login cookie, catalog, offline runner, project, image, statement, notes, attempt, lesson draft, logout."
     )
 
 

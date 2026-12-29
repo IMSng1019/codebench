@@ -95,6 +95,12 @@ def main():
         "docs/RUNNER.md",
         "docs/RUNNER_API.md",
         "docs/ARCHIVE.md",
+        "docs/STUDY.md",
+        "docs/screenshots/study-today.png",
+        "docs/screenshots/study-catalog-dark.png",
+        "docs/screenshots/study-lesson.png",
+        "docs/screenshots/study-note.png",
+        "docs/screenshots/study-paper.png",
     }
     allowed.update(
         k

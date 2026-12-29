@@ -63,6 +63,21 @@ async function check() {
     await page.locator('.today-grid').waitFor()
     const session = (await context.cookies()).find((c) => c.name === '__Host-cbs')
     assert(session && session.secure && session.httpOnly && session.sameSite === 'Strict')
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await page.goto(origin + '/#/lesson/prefix')
+    assert.equal(await page.getByLabel('我的手算和思路').inputValue(), '7 本')
+    await button('标为已完成').click()
+    await button('取消完成').waitFor()
+    await page.reload()
+    await button('取消完成').waitFor()
+    await button('下一节').click()
+    await page.locator('.lesson-body h1').filter({ hasText: '差分与批量修改' }).waitFor()
+    await page.goto(origin + '/#/work/adjacent-pairs')
+    await page.locator('.paper .statement .question').waitFor()
+    assert.equal(await page.locator('.monaco-editor').count(), 0)
+    await page.locator('.question > button').nth(1).click()
+    await button('检查答案').click()
+    await page.locator('.question').filter({ hasText: '回答正确' }).waitFor()
     await page.goto(origin + '/#/work/P8218')
     await page.locator('.monaco-editor').first().waitFor()
     await page.getByText('未配置隔离节点', { exact: false }).waitFor()
@@ -78,7 +93,7 @@ async function check() {
     await page.locator('#username').waitFor()
     assert.deepEqual(issues, [])
     console.log(
-      'Packaged HTTPS browser verified: pinned local TLS, secure cookie, Monaco, image, version history, unavailable runner, logout, no external requests.',
+      'Packaged HTTPS browser verified: pinned local TLS, secure cookie, restored study draft, mark, next lesson, paper quiz, Monaco, image, version history, unavailable runner, logout, no external requests.',
     )
   } finally {
     await browser.close()

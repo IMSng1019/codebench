@@ -16,4 +16,6 @@
 
 原站限制参考 [校站帮助](https://www.oj7.cn/wiki/help)、[校站条款](https://www.oj7.cn/wiki/about)、[CF 对象定义](https://codeforces.com/apiHelp/objects#Problem)。未经确认的读取能力按仅链接处理。
 
+2026-12-29 在同一批本地资料中再核对 ACM-ICPC- 的 `canLearn`、`renderDetail`，daily-oi 的 `eligible`，以及 icpc-workbench 的 `computeWeakness`、`nextStage`。本站提供个人课程标记、独立练习证据和复习三种记录。学生随时可以跳学，先修关系只供参考，课程进度没有外站成绩依赖。
+
 防护核对依据包括 OWASP [密码](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)、[会话](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)、[CSRF](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)、[上传](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)、[容器](https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html)。实际测试证据与缺口另列，参考实现本身不构成验收。
