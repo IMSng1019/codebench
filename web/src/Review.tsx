@@ -30,7 +30,8 @@ import {
   useData,
   work,
 } from './ui'
-import { beginCheck, lessonName, plan, resolveTitle, useSite } from './site'
+import { beginCheck, launch, lessonName, plan, resolveTitle, useSite } from './site'
+import { reviewMatches } from './practice'
 import { Teacher } from './tutor'
 import type { Attempt, Note, Problem, Dashboard } from './types'
 import { levels } from './tutor/types'
@@ -39,14 +40,14 @@ import './review.css'
 
 const resultNames: Record<string, string> = {
   independent: '独立完成',
-  assisted: '有提示完成',
+  assisted: '提示后完成',
   paused: '已暂停',
   open: '进行中',
   failed: '需要再练',
   converted: '已转练习',
   skipped: '已跳过',
   interrupted: '已中断',
-  reported: '仅手记',
+  reported: '已记下',
 }
 const fallbackCauses = {
   reading: '读题偏差',
@@ -91,6 +92,8 @@ export function FinishForm({
   const causes = Object.keys(catalog.causes).length ? catalog.causes : fallbackCauses
   const dimensions = Object.keys(catalog.dimensions).length ? catalog.dimensions : fallbackDims
   const external = !!problem?.url || /^P\d+$|^\d+\/[A-Z]|^oj7:/.test(row.ref)
+  const paper =
+    problem?.kind === 'quiz' || row.verifiedBy.startsWith('quiz:') || row.groups.includes('理解检查')
   const submit = async (status = 'done') => {
     if (busy) return
     lock(true)
@@ -119,28 +122,39 @@ export function FinishForm({
     }
   }
   return (
-    <div className="stack">
+    <div className="stack finish-form">
       <div className="row wrap">
         <Badge tone={row.verified ? 'ok' : 'warn'}>
-          {row.verified ? '站内检测通过' : row.groups.length ? '检测尚未通过' : '无通过证据'}
+          {row.verified
+            ? paper
+              ? '推演答对了'
+              : '站内检测通过'
+            : row.groups.length
+              ? paper
+                ? '这次没选对'
+                : '部分用例没通过'
+              : paper
+                ? '还没作答'
+                : '还没有通过记录'}
         </Badge>
-        <Badge>{levels[row.help] || '未获实质帮助'}</Badge>
+        <Badge>{levels[row.help] || '没有使用提示'}</Badge>
         <small className="muted">{row.revisited ? '再次练习' : '首次练习'}</small>
       </div>
-      {!row.verified && (
-        <p className="muted small">仅通过样例或个人手记不计为站内检测通过。你仍可留下反馈，安排补练。</p>
-      )}
-      {row.groups.length > 0 && !activity.exam && (
-        <div className="small">遇到过的失败组 · {row.groups.join('、')}</div>
+      <p className="muted small">
+        {row.verified ? '趁还记得，给下次的自己留一句提醒。' : '没做完也可以记下卡住的地方。'}
+        {!paper && !row.verified && ' 样例和手记会单独保存，不算通过站内检测。'} 下面都可以选填。
+      </p>
+      {row.groups.length > 0 && !activity.exam && !paper && (
+        <div className="small">没通过的用例组 · {row.groups.join('、')}</div>
       )}
       <div className="form-grid">
         <label>
           这次的感受
           <select value={row.rating || 'unsure'} onChange={(e) => change({ rating: e.target.value })}>
             <option value="unsure">还不确定</option>
-            <option value="independent">独立会</option>
-            <option value="hint">有提示会</option>
-            <option value="forgot">忘了</option>
+            <option value="independent">我能自己做</option>
+            <option value="hint">有提示就能做</option>
+            <option value="forgot">想不起来了</option>
           </select>
         </label>
         <label>
@@ -153,27 +167,6 @@ export function FinishForm({
               </option>
             ))}
           </select>
-        </label>
-        <label>
-          用时（分钟）
-          <input
-            type="number"
-            min={0}
-            max={525600}
-            value={row.elapsed ? Math.ceil(row.elapsed / 60) : ''}
-            placeholder="默认按计时"
-            onChange={(e) => change({ elapsed: Number(e.target.value) * 60 })}
-          />
-        </label>
-        <label>
-          中断次数
-          <input
-            type="number"
-            value={row.breaks}
-            min={0}
-            max={10000}
-            onChange={(e) => change({ breaks: Number(e.target.value) })}
-          />
         </label>
         {external && (
           <label className="span">
@@ -189,7 +182,7 @@ export function FinishForm({
         )}
       </div>
       <label>
-        实际解法与关键条件
+        你是怎么想的？
         <textarea
           rows={2}
           maxLength={600}
@@ -199,7 +192,7 @@ export function FinishForm({
         />
       </label>
       <div className="stack tight">
-        <strong>这次能独立做到哪些？</strong>
+        <strong>哪些步骤是你自己完成的？</strong>
         <div className="row wrap">
           {Object.entries(dimensions).map(([k, t]) => (
             <Toggle
@@ -213,10 +206,49 @@ export function FinishForm({
           ))}
         </div>
       </div>
+      <label>
+        下次做这类题，最想提醒自己什么？
+        <textarea
+          maxLength={10000}
+          rows={2}
+          value={row.reflection}
+          onChange={(e) => change({ reflection: e.target.value })}
+          placeholder="留下一个边界例子或具体提醒…"
+        />
+      </label>
+      <details>
+        <summary>
+          调整用时和中断次数
+          {row.elapsed ? ' · ' + Math.ceil(row.elapsed / 60) + ' 分钟' : ' · 默认自动计时'}
+        </summary>
+        <div className="form-grid">
+          <label>
+            用时（分钟）
+            <input
+              type="number"
+              min={0}
+              max={525600}
+              value={row.elapsed ? Math.ceil(row.elapsed / 60) : ''}
+              placeholder="默认按计时"
+              onChange={(e) => change({ elapsed: Number(e.target.value) * 60 })}
+            />
+          </label>
+          <label>
+            中断次数
+            <input
+              type="number"
+              value={row.breaks}
+              min={0}
+              max={10000}
+              onChange={(e) => change({ breaks: Number(e.target.value) })}
+            />
+          </label>
+        </div>
+      </details>
       {!activity.exam && (
         <details>
           <summary>
-            实际使用的技能 · {row.skills.map((s) => lessonName(catalog, s)).join('、') || '选择'}
+            用到的知识点 · {row.skills.map((s) => lessonName(catalog, s)).join('、') || '选择'}
           </summary>
           <div className="row wrap">
             {catalog.lessons.map((l) => (
@@ -238,16 +270,6 @@ export function FinishForm({
           </div>
         </details>
       )}
-      <label>
-        下次如何识别和检查
-        <textarea
-          maxLength={10000}
-          rows={3}
-          value={row.reflection}
-          onChange={(e) => change({ reflection: e.target.value })}
-          placeholder="留下一个边界例子或具体提醒…"
-        />
-      </label>
       {err && <Banner>{err}</Banner>}
       <div className="row wrap">
         {!row.verified && !row.finished && (
@@ -301,7 +323,7 @@ type Solution = {
   code: string
   quiz?: { explanation: string; answer: number; options: string[] }
 }
-export function SolutionView({ refId }: { refId: string }) {
+export function SolutionView({ refId, paper = false }: { refId: string; paper?: boolean }) {
   const [result, show] = useState<Solution>(),
     [busy, lock] = useState(false)
   const ask = async () => {
@@ -318,7 +340,7 @@ export function SolutionView({ refId }: { refId: string }) {
     return (
       <button disabled={busy} onClick={ask}>
         <BookMarked />
-        查看完整解析与参考实现
+        {paper ? '查看完整解析' : '查看完整解析与参考实现'}
       </button>
     )
   return (
@@ -345,7 +367,7 @@ export function SolutionView({ refId }: { refId: string }) {
   )
 }
 
-function RecordCard({ row, d, name }: { row: Attempt; d: Dashboard; name: string }) {
+function RecordCard({ row, d, name, paper }: { row: Attempt; d: Dashboard; name: string; paper: boolean }) {
   const { catalog, reload } = useSite()
   const [editing, edit] = useState(false),
     [teacher, ask] = useState(false)
@@ -375,8 +397,7 @@ function RecordCard({ row, d, name }: { row: Attempt; d: Dashboard; name: string
           </button>
         )}
         <button onClick={() => ask(true)}>
-          <Bot />
-          赛后讲题
+          <Bot />问 AI 老师
         </button>
         <button className="ghost" onClick={() => edit(!editing)}>
           <Pencil />
@@ -389,22 +410,36 @@ function RecordCard({ row, d, name }: { row: Attempt; d: Dashboard; name: string
           done={() => {
             edit(false)
             reload()
-            flash('已按更正后的记录重算建议')
+            flash('复盘已保存，今天的建议也更新了')
           }}
         />
       ) : (
         <>
           <div className="summary-grid">
             <div>
-              <small>站内检测</small>
-              <strong>{row.verified ? '通过' : row.groups.length ? '有未通过组' : '无通过证据'}</strong>
+              <small>{paper ? '推演结果' : '站内检测'}</small>
+              <strong>
+                {row.verified
+                  ? paper
+                    ? '回答正确'
+                    : '通过'
+                  : row.groups.length
+                    ? paper
+                      ? '没有答对'
+                      : '有用例没通过'
+                    : paper
+                      ? '还没作答'
+                      : '还没有通过记录'}
+              </strong>
             </div>
+            {!local && (
+              <div>
+                <small>原站手记</small>
+                <strong>{row.external || '未记录'}</strong>
+              </div>
+            )}
             <div>
-              <small>原站手记</small>
-              <strong>{row.external || '未记录'}</strong>
-            </div>
-            <div>
-              <small>最高帮助</small>
+              <small>这次用过的帮助</small>
               <strong>{levels[row.help]}</strong>
             </div>
             <div>
@@ -430,27 +465,40 @@ function RecordCard({ row, d, name }: { row: Attempt; d: Dashboard; name: string
               <Badge key={k}>{catalog.dimensions[k]}</Badge>
             ))}
           </div>
-          {row.groups.length > 0 && <p className="muted">遇到过的失败组 · {row.groups.join('、')}</p>}
-          {row.method && <Markdown text={row.method} />}
+          {row.groups.length > 0 && !paper && (
+            <p className="muted">没通过的用例组 · {row.groups.join('、')}</p>
+          )}
+          {row.method && (
+            <div className="stack tight">
+              <h3>当时的想法</h3>
+              <Markdown text={row.method} />
+            </div>
+          )}
           {row.reflection && (
             <div className="stack tight">
               <h3>我的复盘</h3>
               <Markdown text={row.reflection} />
             </div>
           )}
-          {local && row.finished && <SolutionView key={row.id} refId={row.ref} />}
+          {local && row.finished && <SolutionView key={row.id} refId={row.ref} paper={paper} />}
           {fresh && (
             <button onClick={() => beginCheck(fresh).catch(fail)}>
-              换一个陌生情境验证 <ArrowRight />
+              自己再试一道新题 <ArrowRight />
             </button>
           )}
           {next && (
             <div className="divide stack tight">
               <h3>下一步 · {next.title}</h3>
               <p className="muted">{next.reason}</p>
-              <button className="link" onClick={() => go('today')}>
-                查看今天的安排
-              </button>
+              <div className="row wrap">
+                <button className="primary" onClick={() => launch(next).catch(fail)}>
+                  开始这一步
+                  <ArrowRight />
+                </button>
+                <button className="link" onClick={() => go('today')}>
+                  查看今天的安排
+                </button>
+              </div>
             </div>
           )}
         </>
@@ -484,12 +532,14 @@ export function Review({ initial }: { initial?: string }) {
   const title = (ref: string) =>
     bank?.local.find((p) => p.id === ref)?.title || resolveTitle(ref, catalog, d)
   const [filter, choose] = useState('all')
+  const [search, find] = useState('')
   const [active, set] = useState(Number(initial) || 0)
   useEffect(() => {
     if (initial) set(+initial)
   }, [initial])
   const due = d.reviews.filter((t) => t.ready)
   const items = d.records.filter((x) => {
+    if (search && !reviewMatches(x, title(x.ref), catalog.causes[x.cause] || '', search)) return false
     if (filter === 'wrong')
       return !!(
         x.cause ||
@@ -512,7 +562,7 @@ export function Review({ initial }: { initial?: string }) {
   const selected = items.find((r) => r.id === active) || items[0]
   return (
     <>
-      <Heading title="复盘" sub="回到当时的证据，把下一步写得更具体。">
+      <Heading title="复盘" sub="上次卡在哪里？翻翻当时的思路，或者选一道题重新试试。">
         <button onClick={() => go('notebook')}>
           <BookMarked />
           个人手册
@@ -549,8 +599,18 @@ export function Review({ initial }: { initial?: string }) {
                 </button>
               ))}
             </div>
+            <Query value={search} onChange={find} placeholder="搜索复盘、题名或卡点" />
             <div className="record-list">
-              {!items.length && <Empty>还没有相应记录</Empty>}
+              {!items.length && (
+                <Empty>
+                  {search ? '没有找到，换个关键词试试。' : '这里还没有练习记录。'}
+                  {search && (
+                    <button className="link" onClick={() => find('')}>
+                      清空搜索
+                    </button>
+                  )}
+                </Empty>
+              )}
               {items.map((row) => (
                 <button
                   className={selected?.id === row.id ? 'selected' : ''}
@@ -637,12 +697,34 @@ export function Review({ initial }: { initial?: string }) {
           )}
         </aside>
         {selected ? (
-          <RecordCard key={selected.id} row={selected} name={title(selected.ref)} d={d} />
+          <RecordCard
+            key={selected.id}
+            row={selected}
+            name={title(selected.ref)}
+            d={d}
+            paper={
+              bank?.local.find((p) => p.id === selected.ref)?.kind === 'quiz' ||
+              selected.verifiedBy.startsWith('quiz:')
+            }
+          />
         ) : (
           <div className="card">
             <Empty>
-              完成练习，记录卡点和解法后，就能在这里回顾。
-              <button onClick={() => go('bank')}>前往题库</button>
+              {d.records.length
+                ? '没有符合条件的练习。'
+                : '还没开始练习。可以先挑一道推演题，不用准备代码。'}
+              {d.records.length ? (
+                <button
+                  onClick={() => {
+                    choose('all')
+                    find('')
+                  }}
+                >
+                  查看全部练习
+                </button>
+              ) : (
+                <button onClick={() => go('bank')}>前往题库</button>
+              )}
             </Empty>
           </div>
         )}

@@ -3,6 +3,7 @@ import { post } from './api'
 import { go, work } from './ui'
 import type { Activity, Catalog, Dashboard, Task, User } from './types'
 import type { CourseView } from './learningPath'
+import type { BankView } from './practice'
 
 export const blankCatalog: Catalog = {
   lessons: [],
@@ -15,6 +16,7 @@ export const blankCatalog: Catalog = {
 export type SiteData = {
   user: User
   courseView: { current: CourseView }
+  bankView: { current: BankView | undefined }
   lessonSaves: Set<() => Promise<void>>
   catalog: Catalog
   dashboard?: Dashboard

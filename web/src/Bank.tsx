@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, ChevronRight, FilePlus2, ImagePlus, Plus, Trash2, Upload } from 'lucide-react'
 import { api, post } from './api'
 import {
@@ -22,6 +22,8 @@ import {
 } from './ui'
 import { beginCheck, lessonName, newDraft, useSite } from './site'
 import type { Bank, ProblemMeta, Statement } from './types'
+import { matchesProblem, practiceLabels, practiceProgress, type BankView } from './practice'
+import './bank.css'
 
 type Source = 'local' | 'external' | 'private'
 export const platform: Record<string, string> = {
@@ -508,31 +510,62 @@ export function NewProblem({ close }: { close: () => void }) {
   )
 }
 
+const sources: Record<Source, string> = { local: '站内练习', external: '拓展原题', private: '个人题库' }
+
 export function BankPage({ query }: { query?: string }) {
-  const { catalog, dashboard } = useSite(),
-    { data, error, refresh } = useData<Bank>('/problems')
-  const [source, choose] = useState<Source>('local'),
-    [q, type] = useState(''),
-    [skill, select] = useState(query || ''),
-    [show, toggle] = useState(false)
-  const [tags, reveal] = useState(false),
-    [filter, setFilter] = useState('')
+  const { catalog, dashboard, bankView } = useSite()
+  const { data, error, refresh } = useData<Bank>('/problems')
+  const defaults: BankView = {
+    source: 'local',
+    query: '',
+    skill: '',
+    platform: '',
+    progress: '',
+    kind: '',
+    tags: false,
+  }
+  const [view, setView] = useState<BankView>(() =>
+    query ? { ...defaults, skill: query } : (bankView.current ?? defaults),
+  )
+  const { source, query: q, skill, platform: filter, progress, kind, tags } = view
+  const [show, toggle] = useState(false)
   const [open, detail] = useState<ProblemMeta>()
-  if (!data) return <Load error={error} retry={refresh} />
-  const filterRows = (rows: ProblemMeta[]) =>
-    rows.filter(
+  const focus = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (data && focus.current) {
+      focus.current.scrollIntoView({ block: 'center' })
+      focus.current.focus({ preventScroll: true })
+    }
+  }, [data])
+  if (!data || !dashboard) return <Load error={error} retry={refresh} />
+  const update = (change: Partial<BankView>) => {
+    const next = { ...view, focus: undefined, ...change }
+    if (!query) bankView.current = next
+    setView(next)
+  }
+  function remember(id: string) {
+    if (!query) bankView.current = { ...view, focus: id }
+  }
+  const history = new Map(dashboard.records.map((a) => [a.ref, a]))
+  const seen = new Set(dashboard.seen)
+  const due = new Set(dashboard.reviews.filter((s) => s.ready).map((s) => s.ref))
+  const status = (id: string) => practiceProgress(history.get(id), seen.has(id))
+  const matching = (key: Source) =>
+    data[key].filter(
       (t) =>
         (!skill || t.skills.includes(skill)) &&
-        (!filter || t.platform === filter) &&
-        [t.id, t.title, ...t.skills.map((k) => lessonName(catalog, k))]
-          .join(' ')
-          .toLowerCase()
-          .includes(q.trim().toLowerCase()),
+        matchesProblem(t, q, (k) => lessonName(catalog, k)) &&
+        (key === 'local'
+          ? (!kind || t.kind === kind) &&
+            (!progress || (progress === 'due' ? due.has(t.id) : status(t.id) === progress))
+          : !filter || filter === t.platform),
     )
-  const items = filterRows(data[source])
+  const items = matching(source)
+  const changed = !!(q || skill || filter || kind || progress)
+  const others = (Object.keys(sources) as Source[]).filter((k) => k !== source)
   return (
     <>
-      <Heading title="题库" sub="在站内完成练习，或收藏原题并补充你有权使用的题面。">
+      <Heading title="题库" sub="想热身可以先做几道推演题。准备写代码了，再选编程题。">
         <button onClick={() => newDraft().catch(fail)}>
           <FilePlus2 />
           空白草稿
@@ -544,25 +577,23 @@ export function BankPage({ query }: { query?: string }) {
       </Heading>
       <div className="card bank-card stack">
         <div className="bar-tabs">
-          {(['local', 'external', 'private'] as const).map((key, i) => (
+          {(['local', 'external', 'private'] as const).map((key) => (
             <button
               key={key}
               className={source === key ? 'active' : ''}
-              onClick={() => {
-                choose(key)
-                setFilter('')
-              }}
+              aria-pressed={source === key}
+              onClick={() => update({ source: key, platform: '', progress: '', kind: '' })}
             >
-              {['站内练习', '拓展原题', '个人题库'][i]} <Badge>{data[key].length}</Badge>
+              {sources[key]} <Badge>{matching(key).length}</Badge>
             </button>
           ))}
         </div>
-        <div className="row wrap">
+        <div className="row wrap bank-filters">
           <div className="grow">
-            <Query placeholder="搜索题号、标题或知识点" value={q} onChange={type} />
+            <Query placeholder="搜索题号、标题或知识点" value={q} onChange={(query) => update({ query })} />
           </div>
           {source !== 'local' && (
-            <select aria-label="平台" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <select aria-label="平台" value={filter} onChange={(e) => update({ platform: e.target.value })}>
               <option value="">全部平台</option>
               {Object.entries(platform)
                 .filter(([k]) => k !== 'local')
@@ -573,7 +604,7 @@ export function BankPage({ query }: { query?: string }) {
                 ))}
             </select>
           )}
-          <select aria-label="专题筛选" value={skill} onChange={(e) => select(e.target.value)}>
+          <select aria-label="专题筛选" value={skill} onChange={(e) => update({ skill: e.target.value })}>
             <option value="">全部知识点</option>
             {catalog.lessons.map((l) => (
               <option key={l.id} value={l.id}>
@@ -581,9 +612,54 @@ export function BankPage({ query }: { query?: string }) {
               </option>
             ))}
           </select>
-          <Toggle label="显示标签" value={tags} onChange={reveal} />
+          {source === 'local' && (
+            <>
+              <select aria-label="题目类型" value={kind} onChange={(e) => update({ kind: e.target.value })}>
+                <option value="">全部题型</option>
+                <option value="quiz">推演题</option>
+                <option value="code">编程题</option>
+              </select>
+              <select
+                aria-label="练习进度"
+                value={progress}
+                onChange={(e) => update({ progress: e.target.value })}
+              >
+                <option value="">全部进度</option>
+                {Object.entries(practiceLabels).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+                <option value="due">到期复习</option>
+              </select>
+            </>
+          )}
+          <Toggle label="显示标签" value={tags} onChange={(tags) => update({ tags })} />
         </div>
-        <div className="scroll-x">
+        {changed && (
+          <div className="row wrap search-summary">
+            <span role="status">
+              {items.length ? '找到 ' + items.length + ' 道题' : '这个分类里没找到'}
+            </span>
+            {q &&
+              others.map(
+                (k) =>
+                  matching(k).length > 0 && (
+                    <button
+                      key={k}
+                      className="link"
+                      onClick={() => update({ source: k, platform: '', progress: '', kind: '' })}
+                    >
+                      去{sources[k]}看 {matching(k).length} 道
+                    </button>
+                  ),
+              )}
+            <button className="link push" onClick={() => update({ ...defaults, source, tags })}>
+              清除筛选
+            </button>
+          </div>
+        )}
+        <div className="scroll-x" hidden={!items.length}>
           <table className="bank-table">
             <thead>
               <tr>
@@ -591,17 +667,21 @@ export function BankPage({ query }: { query?: string }) {
                 <th>{source === 'local' ? '类型' : '平台'}</th>
                 <th>{source === 'local' ? '预计时间' : '原站难度'}</th>
                 <th>进度</th>
-                <th></th>
+                <th>开始练习</th>
               </tr>
             </thead>
             <tbody>
               {items.map((t) => {
                 const own = data.private.find((p) => p.id === t.id)
-                const rec = dashboard?.records.find((a) => a.ref === t.id && a.finished)
+                const practice = status(t.id)
                 return (
-                  <tr key={t.id}>
+                  <tr key={t.id} onClickCapture={() => remember(t.id)}>
                     <td>
-                      <button className="text" onClick={() => detail(t)}>
+                      <button
+                        ref={view.focus === t.id ? focus : undefined}
+                        className="text"
+                        onClick={() => detail(t)}
+                      >
                         {source !== 'local' && t.url && <span className="mono">{t.id}</span>}{' '}
                         <strong>{t.title}</strong>
                       </button>
@@ -621,28 +701,32 @@ export function BankPage({ query }: { query?: string }) {
                     <td>{source === 'local' ? t.minutes + ' 分钟' : t.difficulty || '未知'}</td>
                     <td>
                       {source === 'local' ? (
-                        <Badge tone={rec?.status === 'independent' ? 'ok' : rec ? 'info' : ''}>
-                          {rec?.status === 'independent'
-                            ? '独立完成'
-                            : rec?.status === 'assisted'
-                              ? '有提示完成'
-                              : dashboard?.seen.includes(t.id)
-                                ? '已开始'
-                                : '未开始'}
-                        </Badge>
+                        <span className="row tight wrap">
+                          <Badge
+                            tone={practice === 'independent' ? 'ok' : practice === 'fresh' ? '' : 'info'}
+                          >
+                            {practiceLabels[practice]}
+                          </Badge>
+                          {due.has(t.id) && <Badge tone="warn">到期复习</Badge>}
+                        </span>
                       ) : (
                         <Badge>{own?.status || '仅有链接'}</Badge>
                       )}
                     </td>
                     <td>
                       <div className="row tight">
-                        {t.independent && !dashboard?.seen.includes(t.id) && (
+                        {source === 'local' && due.has(t.id) && (
+                          <button className="small" onClick={() => beginCheck(t.id).catch(fail)}>
+                            无提示重做
+                          </button>
+                        )}
+                        {t.independent && !seen.has(t.id) && (
                           <button className="small" onClick={() => beginCheck(t.id).catch(fail)}>
                             独立检测
                           </button>
                         )}
                         <button className="small" onClick={() => work(t.id)}>
-                          练习
+                          {source === 'local' && practice === 'unfinished' ? '继续练习' : '练习'}
                           <ChevronRight />
                         </button>
                       </div>
@@ -652,12 +736,15 @@ export function BankPage({ query }: { query?: string }) {
               })}
             </tbody>
           </table>
-          {!items.length && (
-            <Empty>
-              没有匹配的题目。<button onClick={() => toggle(true)}>添加题目</button>
-            </Empty>
-          )}
         </div>
+        {!items.length && (
+          <Empty>
+            {source === 'private' && !changed
+              ? '还没有收藏或导入的题目。'
+              : '换个关键词，或减少几个筛选条件试试。'}
+            {source === 'private' && <button onClick={() => toggle(true)}>添加题目</button>}
+          </Empty>
+        )}
       </div>
       {open && (
         <Modal title={open.title} onClose={() => detail(undefined)}>

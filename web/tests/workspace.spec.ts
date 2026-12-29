@@ -82,7 +82,7 @@ test.describe('真实隔离节点', () => {
     await page.getByPlaceholder('哪一步保证了正确性？').fill('减去左端点前面的累计值。')
     await btn(page, '保存复盘').click()
     await expect(page.locator('.record-card')).toContainText('图书馆的借还记录')
-    await btn(page, '换一个陌生情境验证').click()
+    await btn(page, '自己再试一道新题').click()
     await expect(page.locator('.statement')).toContainText('观测站的降温次数')
     await expect(page.locator('.read-tabs')).not.toContainText('课程')
     await enterCode(page, cooling)

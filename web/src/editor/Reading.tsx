@@ -365,6 +365,9 @@ export function Reading({
           <div className="statement stack">
             <div className="row wrap tight">
               <Badge tone={local ? 'ok' : 'info'}>{platform[p.platform] || p.platform}</Badge>
+              {p.quiz && !contest && (
+                <small className="muted">推演题 · 约 {p.minutes} 分钟 · 选出答案就好，不用写代码</small>
+              )}
               {p.url && <small className="muted mono">{p.id}</small>}
               {independent && <Badge tone="warn">独立检测</Badge>}
               {contest && <Badge tone="warn">限时训练</Badge>}
@@ -412,9 +415,10 @@ export function Reading({
                 quiz={p.quiz}
                 id={p.id}
                 kind="problem"
-                onAnswer={(r) => {
-                  if (r.correct) flash('已记录检查结果，点击复盘完成练习')
-                }}
+                initial={c.data.quizResponse}
+                attempt={s.attempt}
+                independent={independent}
+                finish={complete}
               />
             )}
             <Samples list={p.samples} add={cases} />
@@ -447,13 +451,13 @@ export function Reading({
                           提示 {hints.length + 1} · {['先观察什么', '关键性质', '伪代码'][hints.length]}
                         </button>
                       )}
-                      <SolutionView refId={p.id} />
+                      <SolutionView refId={p.id} paper={!!p.quiz} />
                     </div>
                   </details>
                 )}
               </>
             )}
-            {!contest && (
+            {!contest && !p.quiz && (
               <button onClick={complete}>{independent ? '交卷与复盘' : '记录思路与复盘'}</button>
             )}
           </div>

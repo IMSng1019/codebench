@@ -19,7 +19,14 @@ from runs.services import languages
 
 from .http import Error, api, check_int, check_string, choice
 from .models import Attempt, Evidence, PersonalProblem, Profile, Snapshot, Statement, Workspace
-from .policy import active_check, active_contest, current_attempt, record_help, study_allowed
+from .policy import (
+    active_check,
+    active_contest,
+    current_attempt,
+    quiz_response,
+    record_help,
+    study_allowed,
+)
 from .problems import INDEX, statement_for
 
 MAX_FILES = 128
@@ -344,6 +351,7 @@ def open_project(request):
     return {
         "snapshot": serialize(snap),
         "problem": question,
+        "quizResponse": quiz_response(attempt),
         "independent": bool(exam),
         "experiment": lessons().get(ref.split(":")[1]) if ref.startswith("lab:") else None,
         "contest": cid,

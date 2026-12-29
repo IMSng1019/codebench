@@ -72,26 +72,40 @@ function BookmarkButton({ id }: { id: string }) {
 
 export { Courses } from './CourseCatalog'
 
-type Answer = { correct: boolean; explanation: string; answer?: number }
+type Answer = { correct: boolean; explanation: string; answer?: number; selected?: number }
 export function CheckQuestion({
   quiz,
   id,
   kind = 'lesson',
+  initial,
+  attempt,
+  independent = false,
+  finish,
   onAnswer,
 }: {
   quiz: Quiz
   id: string
   kind?: 'lesson' | 'problem'
+  initial?: Answer | null
+  attempt?: number | null
+  independent?: boolean
+  finish?: () => void
   onAnswer?: (result: Answer) => void
 }) {
   const { reload } = useSite()
-  const [selected, pick] = useState<number>(),
-    [answer, reply] = useState<Answer>()
+  const [selected, pick] = useState<number | undefined>(initial?.selected),
+    [answer, reply] = useState<Answer | undefined>(initial ?? undefined)
   const [busy, setBusy] = useState(false)
+  const locked = !!answer && (answer.correct || independent)
   async function check() {
     setBusy(true)
     try {
-      const result = await post<Answer>('/quiz', { kind, ref: id, answer: selected })
+      const result = await post<Answer>('/quiz', {
+        kind,
+        ref: id,
+        answer: selected,
+        attempt: attempt ?? undefined,
+      })
       reply(result)
       onAnswer?.(result)
       reload()
@@ -104,11 +118,12 @@ export function CheckQuestion({
   return (
     <div className="question stack">
       <strong>{quiz.question}</strong>
+      {independent && <small className="muted">独立检测只能作答一次，确认后交卷才能看解析。</small>}
       {quiz.options.map((item, i) => (
         <button
           key={i}
           className={selected === i ? 'selected' : ''}
-          disabled={busy || !!answer?.correct}
+          disabled={busy || locked}
           aria-pressed={selected === i}
           onClick={() => {
             pick(i)
@@ -122,13 +137,29 @@ export function CheckQuestion({
       <div className="row wrap">
         {answer ? (
           <p role="status" className={answer.correct ? 'accent' : 'danger'}>
-            {answer.correct ? '回答正确。' : '再想一想。'}
+            {answer.correct ? '回答正确。' : independent ? '这次没选对。' : '再想一想。'}
             {answer.explanation}
           </p>
         ) : null}
         {!answer && (
           <button className="primary" disabled={busy || selected === undefined} onClick={check}>
-            检查答案
+            {independent ? '确认作答' : '检查答案'}
+          </button>
+        )}
+        {answer && !locked && (
+          <button
+            onClick={() => {
+              pick(undefined)
+              reply(undefined)
+            }}
+          >
+            再试一次
+          </button>
+        )}
+        {answer && finish && (
+          <button className={locked ? 'primary' : 'ghost'} onClick={finish}>
+            {independent ? '交卷与复盘' : '记录思路与复盘'}
+            <ArrowRight />
           </button>
         )}
       </div>

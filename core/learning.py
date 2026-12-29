@@ -17,6 +17,7 @@ from .policy import (
     active_contest,
     current_attempt,
     problem_exists,
+    quiz_response,
     record_help,
     study_allowed,
 )
@@ -455,9 +456,18 @@ def quiz(request):
                 },
             )
     else:
-        row = current_attempt(user, ref)
+        if "attempt" in data:
+            row = Attempt.objects.filter(
+                user=user, pk=check_int(data["attempt"]), problem_id=ref, finished_at=None
+            ).first()
+            if not row:
+                raise Error("这次练习已结束或已切换。请重新打开题目再作答。", 409, "stale")
+        else:
+            row = current_attempt(user, ref)
         if row.answer is not None and row.mode == "independent":
             raise Error("本次检测已经作答，请先结束检测。", 409)
+        if row.verified_at and row.answer != ans:
+            raise Error("这次练习已经答对了。可以去复盘，或重新打开题目查看选择。", 409)
         if not row.verified_at:
             row.answer = ans
             if correct:
@@ -469,7 +479,7 @@ def quiz(request):
                     row.help_level = max(row.help_level, 3)
             row.save()
         if row.mode == "independent":
-            return {"correct": correct, "explanation": "本次检测已记录，交卷后可查看解析。"}
+            return quiz_response(row)
         for target in PROBLEM_EXPOSURES.get(ref, []):
             note_exposure(user, target, "quiz:" + ref)
     return {"correct": correct, "explanation": question["explanation"], "answer": question["answer"]}

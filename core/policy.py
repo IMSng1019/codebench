@@ -24,6 +24,22 @@ def active_check(user):
     return Attempt.objects.filter(user=user, mode="independent", finished_at=None).first()
 
 
+def quiz_response(attempt):
+    """Only echo the learner's own current choice. Explanations wait for hand-in."""
+    if not attempt or attempt.answer is None or attempt.finished_at:
+        return None
+    quiz = PROBLEMS.get(attempt.problem_id, {}).get("quiz")
+    if not quiz:
+        return None
+    return {
+        "selected": attempt.answer,
+        "correct": bool(attempt.verified_at),
+        "explanation": "已记下你的选择，交卷后可以查看解析。"
+        if attempt.mode == "independent"
+        else quiz["explanation"],
+    }
+
+
 def study_allowed(user):
     if active_contest(user):
         raise Error("比赛中暂时关闭教学与历史记录。", 403, "contest")

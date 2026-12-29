@@ -196,6 +196,8 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
   const c = useProject(first)
   const { user, preferences, activity, reload } = useSite()
   const { problem, snapshot, independent, contest, rules, experiment } = c.data
+  const quiz = !!problem.quiz && !contest
+  const [paper, paperMode] = useState(quiz && !extra?.startsWith('run-') && !extra?.startsWith('snapshot-'))
   const [split, divide] = useState(user.prefs.split || 42),
     [panel, resize] = useState(user.prefs.panel || 35)
   const [focused, focus] = useState(false),
@@ -263,10 +265,12 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
       }
       if (e.altKey && e.key === '2') {
         e.preventDefault()
+        paperMode(false)
         tab('code')
       }
       if (e.altKey && e.key === '3') {
         e.preventDefault()
+        paperMode(false)
         expand()
       }
       if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
@@ -300,6 +304,7 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
           .sort((a, b) => b.length - a.length)[0]
     if (!path) return flash('当前版本中没有这个文件。', 'info')
     c.open(path)
+    paperMode(false)
     tab('code')
     requestAnimationFrame(() => commands.current?.jump(line, column))
   }
@@ -356,7 +361,13 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
   const localNotice = !!(c.sync === 'offline' || c.sync === 'conflict' || c.sync === 'rejected')
   return (
     <div
-      className={'workspace narrow-' + narrow + (focused ? ' focused' : '') + (reversed ? ' swapped' : '')}
+      className={
+        'workspace narrow-' +
+        narrow +
+        (focused ? ' focused' : '') +
+        (reversed ? ' swapped' : '') +
+        (paper ? ' paper' : '')
+      }
     >
       <div className="project-strip">
         <div className="problem-tabs">
@@ -401,31 +412,54 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
           )}
         </div>
         <div className="project-actions">
-          <SyncState controller={c} conflict={() => show({ type: 'conflict' })} />
-          <select
-            aria-label="工作区语言"
-            value={snapshot.language}
-            onChange={(e) => changeLanguage(e.target.value as LangID)}
-          >
-            {visibleLang.map((l) => (
-              <option key={l} value={l}>
-                {runLanguages[l]}
-              </option>
-            ))}
-          </select>
-          {entry && <CopyButton text={snapshot.files[entry]} label="复制代码" />}
-          {problem.url && <External url={problem.url}>打开原题</External>}
-          {allowed && (
+          {quiz && (
             <button
-              className="ghost action-prepare"
+              disabled={paper ? false : localNotice}
               onClick={() => {
-                runs.current?.showPrepare()
-                expand()
+                if (paper) {
+                  paperMode(false)
+                  tab('code')
+                } else
+                  after(() => {
+                    focus(false)
+                    tab('statement')
+                    paperMode(true)
+                  })
               }}
             >
-              <ClipboardCheck />
-              准备提交
+              <CodeXml />
+              {paper ? '打开代码区' : '收起代码区'}
             </button>
+          )}
+          {!paper && (
+            <>
+              <SyncState controller={c} conflict={() => show({ type: 'conflict' })} />
+              <select
+                aria-label="工作区语言"
+                value={snapshot.language}
+                onChange={(e) => changeLanguage(e.target.value as LangID)}
+              >
+                {visibleLang.map((l) => (
+                  <option key={l} value={l}>
+                    {runLanguages[l]}
+                  </option>
+                ))}
+              </select>
+              {entry && <CopyButton text={snapshot.files[entry]} label="复制代码" />}
+              {problem.url && <External url={problem.url}>打开原题</External>}
+              {allowed && (
+                <button
+                  className="ghost action-prepare"
+                  onClick={() => {
+                    runs.current?.showPrepare()
+                    expand()
+                  }}
+                >
+                  <ClipboardCheck />
+                  准备提交
+                </button>
+              )}
+            </>
           )}
           {contest ? (
             <button onClick={() => after(() => go('contest', contest))}>
@@ -438,25 +472,29 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
               {independent ? '交卷' : '复盘'}
             </button>
           )}
-          <button
-            className="icon ghost"
-            aria-label="左右互换"
-            title="左右互换"
-            onClick={() => preferences({ prefs: { swapped: !reversed } }).catch(fail)}
-          >
-            <PanelsLeftRight />
-          </button>
-          <button
-            className="icon ghost"
-            aria-label="专注写代码"
-            title="专注写代码"
-            onClick={() => {
-              tab('code')
-              focus(!focused)
-            }}
-          >
-            {focused ? <Minimize2 /> : <Maximize2 />}
-          </button>
+          {!paper && (
+            <>
+              <button
+                className="icon ghost"
+                aria-label="左右互换"
+                title="左右互换"
+                onClick={() => preferences({ prefs: { swapped: !reversed } }).catch(fail)}
+              >
+                <PanelsLeftRight />
+              </button>
+              <button
+                className="icon ghost"
+                aria-label="专注写代码"
+                title="专注写代码"
+                onClick={() => {
+                  tab('code')
+                  focus(!focused)
+                }}
+              >
+                {focused ? <Minimize2 /> : <Maximize2 />}
+              </button>
+            </>
+          )}
         </div>
       </div>
       {localNotice && (
@@ -489,7 +527,7 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
         ))}
       </div>
       <div className="board" ref={board}>
-        <div className="reading-col" style={{ flexBasis: split + '%' }}>
+        <div className="reading-col" style={{ flexBasis: paper ? '100%' : split + '%' }}>
           <Reading
             c={c}
             run={runs}
@@ -506,92 +544,99 @@ function Workspace({ first, extra }: { first: ProjectState; extra?: string }) {
             openAfterSave={openAfterSave}
           />
         </div>
-        <Divider
-          axis="x"
-          container={board}
-          reversed={reversed}
-          label="题面宽度"
-          value={split}
-          low={24}
-          high={76}
-          reset={42}
-          onChange={divide}
-          onSave={(split) => preferences({ prefs: { split } }).catch(fail)}
-        />
-        <div className="editor-col" ref={test}>
-          <div className="editor-code">
-            <Program
-              c={c}
-              key={currentWorkspace}
-              commands={commands}
-              run={runs}
-              jump={jump}
-              status={status}
-              tool={tool}
-              show={show}
-              ask={(selection) => askTeacher({ selection })}
+        {!paper && (
+          <>
+            <Divider
+              axis="x"
+              container={board}
+              reversed={reversed}
+              label="题面宽度"
+              value={split}
+              low={24}
+              high={76}
+              reset={42}
+              onChange={divide}
+              onSave={(split) => preferences({ prefs: { split } }).catch(fail)}
             />
-          </div>
-          <div className="panel-edge">
-            {!hidden && (
-              <Divider
-                axis="y"
-                container={test}
-                reversed
-                label="测试面板高度"
-                value={panel}
-                low={14}
-                high={72}
-                reset={35}
-                onChange={resize}
-                onSave={(panel) => preferences({ prefs: { panel } }).catch(fail)}
-              />
-            )}
-            <button
-              className="collapse-panel"
-              title={hidden ? '展开自测' : '收起自测'}
-              aria-label={hidden ? '展开自测' : '收起自测'}
-              onClick={() => hide(!hidden)}
-            >
-              {hidden ? (
-                <>
-                  <ChevronUp />
-                  自测
-                </>
-              ) : (
-                <ChevronDown />
-              )}
-            </button>
-          </div>
-          <div className={'testing-col' + (hidden ? ' collapsed' : '')} style={{ flexBasis: panel + '%' }}>
-            <RunPanel
-              key={currentWorkspace}
-              ref={runs}
-              problemId={problem.id}
-              snapshotId={snapshot.id}
-              files={snapshot.files}
-              targets={snapshot.targets}
-              cases={snapshot.cases}
-              samples={problem.samples}
-              course={isCourse}
-              restricted={contest ? 'contest' : independent ? 'independent' : null}
-              allowDebug={!contest || rules.debug}
-              allowRun={!contest || rules.selfTest}
-              allowImport={allowed || (!!contest && rules.import)}
-              experiment={experiment}
-              save={c.save}
-              onCasesChange={(cases) => c.update({ cases })}
-              onJump={jump}
-              onAddFile={(path, content) => show({ type: 'new', path, content })}
-              onLab={(_, key) => openAfterSave('lab', key)}
-              onAsk={contest ? undefined : (material) => askTeacher({ material })}
-              onResult={completed}
-              onStatus={report}
-              onLesson={see}
-              onExpand={expand}
-            />
-          </div>
-        </div>
+            <div className="editor-col" ref={test}>
+              <div className="editor-code">
+                <Program
+                  c={c}
+                  key={currentWorkspace}
+                  commands={commands}
+                  run={runs}
+                  jump={jump}
+                  status={status}
+                  tool={tool}
+                  show={show}
+                  ask={(selection) => askTeacher({ selection })}
+                />
+              </div>
+              <div className="panel-edge">
+                {!hidden && (
+                  <Divider
+                    axis="y"
+                    container={test}
+                    reversed
+                    label="测试面板高度"
+                    value={panel}
+                    low={14}
+                    high={72}
+                    reset={35}
+                    onChange={resize}
+                    onSave={(panel) => preferences({ prefs: { panel } }).catch(fail)}
+                  />
+                )}
+                <button
+                  className="collapse-panel"
+                  title={hidden ? '展开自测' : '收起自测'}
+                  aria-label={hidden ? '展开自测' : '收起自测'}
+                  onClick={() => hide(!hidden)}
+                >
+                  {hidden ? (
+                    <>
+                      <ChevronUp />
+                      自测
+                    </>
+                  ) : (
+                    <ChevronDown />
+                  )}
+                </button>
+              </div>
+              <div
+                className={'testing-col' + (hidden ? ' collapsed' : '')}
+                style={{ flexBasis: panel + '%' }}
+              >
+                <RunPanel
+                  key={currentWorkspace}
+                  ref={runs}
+                  problemId={problem.id}
+                  snapshotId={snapshot.id}
+                  files={snapshot.files}
+                  targets={snapshot.targets}
+                  cases={snapshot.cases}
+                  samples={problem.samples}
+                  course={isCourse}
+                  restricted={contest ? 'contest' : independent ? 'independent' : null}
+                  allowDebug={!contest || rules.debug}
+                  allowRun={!contest || rules.selfTest}
+                  allowImport={allowed || (!!contest && rules.import)}
+                  experiment={experiment}
+                  save={c.save}
+                  onCasesChange={(cases) => c.update({ cases })}
+                  onJump={jump}
+                  onAddFile={(path, content) => show({ type: 'new', path, content })}
+                  onLab={(_, key) => openAfterSave('lab', key)}
+                  onAsk={contest ? undefined : (material) => askTeacher({ material })}
+                  onResult={completed}
+                  onStatus={report}
+                  onLesson={see}
+                  onExpand={expand}
+                />
+              </div>
+            </div>
+          </>
+        )}
       </div>
       {needHelp && (
         <Modal title="转为练习？" onClose={() => confirm(false)}>

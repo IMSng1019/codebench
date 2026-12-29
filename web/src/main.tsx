@@ -29,6 +29,7 @@ import { Brand, fail, flash, go, Load, msg, period, useData, work } from './ui'
 import { Site, blankCatalog, flushLessons } from './site'
 import type { Activity, Catalog, Dashboard, User } from './types'
 import type { CourseView } from './learningPath'
+import type { BankView } from './practice'
 import { Today } from './Today'
 const SkillMap = lazy(() => import('./Map').then((m) => ({ default: m.SkillMap })))
 const GrowthPage = lazy(() => import('./Map').then((m) => ({ default: m.GrowthPage })))
@@ -164,6 +165,7 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
   const [user, setUser] = useState(initial)
   // Ephemeral navigation only, discarded with this account's Shell on sign-out.
   const courseView = useRef<CourseView>({ q: '', chapter: '', filter: 'all' })
+  const bankView = useRef<BankView | undefined>(undefined)
   const [lessonSaves] = useState(() => new Set<() => Promise<void>>())
   const [page, setPage] = useState(route)
   const [name, id, extra] = page
@@ -374,6 +376,7 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
   const context = {
     user,
     courseView,
+    bankView,
     lessonSaves,
     activity,
     dark,
@@ -400,9 +403,9 @@ function Shell({ initial, logout }: { initial: User; logout: () => void }) {
     if (name === 'memory') return <MemoryPage />
     if (name === 'settings') return <SettingsPage section={id} />
     if (name === 'admin' && user.staff) return <AdminPage section={id} />
-    if (name === 'bank') return <BankPage query={id} />
     if (name === 'notebook') return <NotebookPage />
     if (!dashboard.data) return <Load error={dashboard.error} retry={dashboard.refresh} />
+    if (name === 'bank') return <BankPage key={id || 'browse'} query={id} />
     if (name === 'lesson') return <Reader key={id} id={id} focus={extra} />
     if (name === 'courses') return <Courses query={id} />
     if (name === 'map') return <SkillMap initial={id} />

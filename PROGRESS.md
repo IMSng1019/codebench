@@ -4,6 +4,9 @@
 
 ## 07 · 日常学习体验
 
+- 题库支持推演和编程、练习状态与跨来源检索，区分看过讲解和自己答过。46 道推演题默认收起编辑器，可手动展开。按当前练习恢复所选项，独立检测只返回自己的选择和对错，不返回答案与解析。复盘支持按题名、错因和正文搜索，可直接打开下一步。修正手机布局、题库样式依赖访问顺序等细节。
+- 这轮 `manage.py test core.tests` 121 项通过，`npm test` 16 项，Edge 的 site、reader、progress、practice 四组 25 项通过。同步的是学习记录，筛选只在当前登录页内存里保留。首次用例把完整刷新与站内返回混为一谈，现分别验证。构建、类型与格式检查通过。站点快速切页偶有图标字体请求重置，待最终资源复核。
+
 - 本机空闲 Docker Desktop Linux 测试虚拟机（Engine 29.7.2，cgroup v2，seccomp）。首次测试身份无法读取另一身份签发的证书，改用同一临时身份在新目录签发 2 天回环测试证书。隔离自检通过。暂存清单只读复制到一次性注册表后，`python -m unittest runner.tests.test_node -v` 23/23（122.876 秒）。新空注册表从 GNU++17 起步，`manage.py test runs.tests.test_api.LivePrivateTransport` 7/7（51.011 秒），均启用单独的测试开关。未接入任何日常注册表。
 - 前端首轮真实节点流程 8/9，一处仍匹配旧文案；另一次 Windows 临时库清理时请求线程尚未退出。确认并清除本次遗留测试库，修改服务等待线程关闭，端到端夹具断言子进程退出码。改为核对「解释依据」的独立次数。重跑 `npm run e2e -- workspace.spec.ts learning.spec.ts languages.spec.ts runner.spec.ts` 9/9 通过（2.8 分钟），临时服务已停止。
 

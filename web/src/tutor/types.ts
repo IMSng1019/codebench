@@ -12,7 +12,7 @@ export const modes: Record<Mode, string> = {
 }
 export const steps = ['分析我的代码', '最小改动', '正确解法', '如何想到、如何写出来', '推荐下一道题']
 export const levels = [
-  '未获实质帮助',
+  '没用提示',
   '术语与题意',
   '观察',
   '关键提示',

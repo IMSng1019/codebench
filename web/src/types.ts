@@ -136,6 +136,7 @@ export type ProjectState = {
   snapshot: Snapshot
   problem: Problem
   independent: boolean
+  quizResponse?: { selected: number; correct: boolean; explanation: string } | null
   contest: number | null
   help: number
   rules: Rules

@@ -256,6 +256,49 @@
   letter-spacing: -0.4px;
   margin-top: -9px;
 }
+.workspace.paper .mobile-tools {
+  display: none;
+}
+.paper .reading-col {
+  background: var(--bg);
+}
+.paper .read-tabs {
+  background: var(--panel);
+  padding-inline: max(12px, calc((100% - 790px) / 2));
+}
+.paper .read-scroll > .stack {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: clamp(24px, 3vw, 38px);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.paper .question {
+  background: var(--surface);
+  border-color: transparent;
+}
+.paper .question > button:disabled {
+  opacity: 1;
+}
+.paper .question > strong {
+  font-size: 16px;
+}
+.paper .project-actions {
+  justify-content: flex-end;
+}
+@media (max-width: 640px) {
+  .paper .read-scroll {
+    padding: 12px;
+  }
+  .paper .read-scroll > .stack {
+    padding: 16px;
+  }
+  .paper .read-tabs.bar-tabs button {
+    padding-inline: 7px;
+  }
+}
 .statement h3 {
   font-size: 15px;
   display: flex;
