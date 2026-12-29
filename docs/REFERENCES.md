@@ -16,6 +16,8 @@
 
 原站限制参考 [校站帮助](https://www.oj7.cn/wiki/help)、[校站条款](https://www.oj7.cn/wiki/about)、[CF 对象定义](https://codeforces.com/apiHelp/objects#Problem)。未经确认的读取能力按仅链接处理。
 
+2026-12-29 在空白 Edge 会话查看[洛谷 P8218](https://www.luogu.com.cn/problem/P8218) 的实际显示。核对[洛谷用户协议](https://help.luogu.com.cn/ula/luogu)，仅由用户浏览器按需导航，不抓取、改写或分发题面。同期[Codeforces 474/B](https://codeforces.com/problemset/problem/474/B) 的本机请求得到限制跨站嵌入的验证页，柒行未核验公开可嵌入的题目，均保留原站链接。参考 MDN 的 [iframe 沙箱、来源策略与加载事件](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe)、[临时凭据隔离](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/IFrame_credentialless)与[框架祖先策略](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors)。实测只代表当次环境。
+
 2026-12-29 在同一批本地资料中再核对 ACM-ICPC- 的 `canLearn`、`renderDetail`，daily-oi 的 `eligible`，以及 icpc-workbench 的 `computeWeakness`、`nextStage`。本站提供个人课程标记、独立练习证据和复习三种记录。学生随时可以跳学，先修关系只供参考，课程进度没有外站成绩依赖。
 
 防护核对依据包括 OWASP [密码](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)、[会话](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)、[CSRF](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)、[上传](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)、[容器](https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html)。实际测试证据与缺口另列，参考实现本身不构成验收。

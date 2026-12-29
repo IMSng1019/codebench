@@ -96,6 +96,8 @@ def main():
         "docs/RUNNER_API.md",
         "docs/ARCHIVE.md",
         "docs/STUDY.md",
+        "docs/screenshots/original-bank.png",
+        "docs/screenshots/original-mobile.png",
         "docs/screenshots/study-today.png",
         "docs/screenshots/study-catalog-dark.png",
         "docs/screenshots/study-lesson.png",
